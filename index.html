@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="./starhex.svg" />
+  <title>星咒 StarHex</title>
+</head>
+
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand-group">
+        <img src="./starhex.svg" class="brand-icon" alt="" />
+        <span class="brand" data-i18n="brand">星咒 STARHEX</span>
+      </div>
+      <nav class="mode-switch">
+        <button id="modePrepBtn" class="mode-btn active" data-i18n="modePrep"></button>
+        <button id="modeCombatBtn" class="mode-btn" data-i18n="modeCombat"></button>
+      </nav>
+      <div class="top-actions">
+        <button id="muteBtn" class="gold-outline" type="button">音效开</button>
+        <button id="manualBtn" class="gold-outline" data-i18n="manualBtn"></button>
+        <select id="langSelect" aria-label="Language">
+          <option value="auto" id="autoLangOption"></option>
+          <option value="zh-CN">简体中文</option>
+          <option value="zh-TW">繁體中文</option>
+          <option value="en">English</option>
+          <option value="ja">日本語</option>
+          <option value="ko">한국어</option>
+          <option value="es">Español</option>
+        </select>
+      </div>
+    </header>
+    <main class="stage">
+      <section id="prepView" class="view active">
+        <canvas id="editorCanvas" class="full-canvas"></canvas>
+        <div class="float-panel prep-top">
+          <div class="slot-bar" id="slotBar">
+            <button class="slot-btn active" data-slot="S1"></button>
+            <button class="slot-btn" data-slot="S2"></button>
+            <button class="slot-btn" data-slot="S3"></button>
+            <button class="slot-btn" data-slot="S4"></button>
+          </div>
+          <div class="meta-bar">
+            <input id="spellName" type="text" maxlength="16" data-i18n-placeholder="spellPlaceholder" />
+            <button id="bindKeyBtn" class="gold-outline"></button>
+            <span id="inkText" class="ink-badge"></span>
+            <button id="enterCombatBtn" class="primary-gold" data-i18n="enterCombatBtn"></button>
+          </div>
+        </div>
+        <div class="float-panel prep-tools">
+          <button id="runBtn" class="cyan-outline tool-hotkey"><span id="runBtnLabel" data-i18n="runBtn"></span><kbd
+              class="kbd">P</kbd></button>
+          <button id="stepBtn" class="tool-hotkey"><span data-i18n="stepBtn"></span><kbd class="kbd">N</kbd></button>
+          <button id="stopBtn" class="tool-hotkey"><span data-i18n="stopBtn"></span><kbd class="kbd">X</kbd></button>
+          <button id="speedBtn" class="tool-hotkey"><span id="speedBtnLabel">1x</span><kbd class="kbd">V</kbd></button>
+          <div class="divider"></div>
+          <button id="toolDrawBtn" class="tool-btn tool-hotkey active"><span data-i18n="toolDraw"></span><kbd
+              class="kbd">1</kbd></button>
+          <button id="toolPanBtn" class="tool-btn tool-hotkey"><span data-i18n="toolPan"></span><kbd
+              class="kbd">2</kbd></button>
+          <button id="toolEraseBtn" class="tool-btn tool-hotkey"><span data-i18n="toolErase"></span><kbd
+              class="kbd">3</kbd></button>
+          <button id="toolStartBtn" class="tool-btn tool-hotkey"><span data-i18n="toolStart"></span><kbd
+              class="kbd">4</kbd></button>
+          <div class="divider"></div>
+          <button id="zoomOutBtn">-</button>
+          <span id="zoomText" class="zoom-label">100%</span>
+          <button id="zoomInBtn">+</button>
+          <button id="centerBtn" class="tool-hotkey"><span data-i18n="centerBtn"></span><kbd
+              class="kbd">C</kbd></button>
+          <div class="divider"></div>
+          <button id="undoBtn" class="tool-hotkey"><span data-i18n="undoBtn"></span><kbd class="kbd">Z</kbd></button>
+          <button id="clearBtn" class="tool-hotkey"><span data-i18n="clearBtn"></span><kbd
+              class="kbd">Del</kbd></button>
+          <button id="resetBtn" class="tool-hotkey"><span data-i18n="resetBtn"></span><kbd class="kbd">0</kbd></button>
+        </div>
+        <aside class="float-panel prep-drawer">
+          <div class="drawer-head">
+            <span class="drawer-title" data-i18n="drawerTitle"></span>
+            <button id="clearGuideBtn" class="mini-btn hidden" data-i18n="clearGuideBtn"></button>
+          </div>
+          <div id="drawerTabs" class="drawer-tabs"></div>
+          <div id="drawerGrid" class="drawer-grid"></div>
+        </aside>
+        <div class="prep-footer">
+          <div class="float-panel prep-monitor">
+            <span id="prepStatusText" class="mon-badge status"></span>
+            <span id="prepStackText" class="mon-badge"></span>
+            <span id="prepPouchText" class="mon-badge pouch"></span>
+            <span id="prepActText" class="mon-badge act"></span>
+          </div>
+          <div class="float-panel prep-bottom">
+            <input id="codeInput" type="text" data-i18n-placeholder="codePlaceholder" />
+            <button id="exportBtn" data-i18n="exportBtn"></button>
+            <button id="importBtn" data-i18n="importBtn"></button>
+          </div>
+        </div>
+      </section>
+      <section id="combatView" class="view">
+        <canvas id="arenaCanvas" class="full-canvas"></canvas>
+        <div class="float-panel combat-hud">
+          <div class="stat-pill hp"><span id="hpText"></span></div>
+          <div class="stat-pill sparks"><span id="sparksText"></span></div>
+          <div class="stat-pill shield"><span id="shieldText"></span></div>
+          <div class="stat-pill score"><span id="scoreText"></span></div>
+          <div class="divider"></div>
+          <button id="restartBattleBtn" data-i18n="restartBattleBtn"></button>
+          <button id="backPrepBtn" class="gold-outline" data-i18n="backPrepBtn"></button>
+        </div>
+        <div class="combat-bottom">
+          <div id="combatStackText" class="stack-pill"></div>
+          <div id="combatHotbar" class="hotbar">
+            <button class="hot-btn" data-slot="S1"></button>
+            <button class="hot-btn" data-slot="S2"></button>
+            <button class="hot-btn" data-slot="S3"></button>
+            <button class="hot-btn" data-slot="S4"></button>
+          </div>
+          <div class="arena-tip" data-i18n="arenaTip"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <div id="manualModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 data-i18n="manualTitle"></h2>
+        <button id="manualCloseBtn" data-i18n="closeBtn"></button>
+      </div>
+      <div class="modal-body">
+        <aside id="manualTabs" class="manual-tabs"></aside>
+        <article id="manualContent" class="manual-content"></article>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+
+</html>
