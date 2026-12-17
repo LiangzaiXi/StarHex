@@ -903,4 +903,33 @@ input[type="text"]:focus {
     opacity: 1;
     transform: translateX(-50%) translateY(0);
   }
+
+  .manual-item.has-diagram {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .manual-diagram-box {
+    width: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #0b101d;
+  }
+
+  .manual-diagram-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 148px;
+  }
+
+  .manual-glyph-box {
+    min-width: 78px;
+    min-height: 78px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
 }

@@ -204,11 +204,16 @@ const renderManual = (): void => {
   manualContent.appendChild(intro)
   for (const item of current.items) {
     const card = document.createElement('div')
-    card.className = 'manual-item'
-    if (item.glyphId) {
+    card.className = item.diagramSvg ? 'manual-item has-diagram' : 'manual-item'
+    if (item.diagramSvg) {
+      const box = document.createElement('div')
+      box.className = 'manual-diagram-box'
+      box.innerHTML = item.diagramSvg
+      card.appendChild(box)
+    } else if (item.glyphId) {
       const box = document.createElement('div')
       box.className = 'manual-glyph-box'
-      box.innerHTML = buildGlyphSvg(item.glyphId, 48)
+      box.innerHTML = buildGlyphSvg(item.glyphId, 72)
       card.appendChild(box)
     }
     const body = document.createElement('div')
