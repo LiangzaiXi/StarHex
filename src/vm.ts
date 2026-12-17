@@ -211,71 +211,30 @@ function findFarthestVertex(mod: CompiledModule, entryKey: string, vertexCoords:
     }
     return best
 }
-function findBipolarOrder(verts: string[], adj: Map<string, string[]>, s: string, t: string): string[] | null {
-    if (s === t) return null
-    const mid = verts.filter((v) => v !== s && v !== t)
-    const dS = bfsDistances(adj, s)
-    const dT = bfsDistances(adj, t)
-    const sortedMid = [...mid].sort((a, b) => {
-        const sa = (dS.get(a) ?? 99) - (dT.get(a) ?? 99)
-        const sb = (dS.get(b) ?? 99) - (dT.get(b) ?? 99)
-        if (sa !== sb) return sa - sb
-        const da = dS.get(a) ?? 99
-        const db = dS.get(b) ?? 99
-        if (da !== db) return da - db
-        return a < b ? -1 : 1
-    })
-    const check = (ord: string[]): boolean => {
-        const rk = new Map<string, number>()
-        for (let i = 0; i < ord.length; i++) rk.set(ord[i], i)
-        for (let i = 1; i < ord.length - 1; i++) {
-            const v = ord[i]
-            const rv = rk.get(v)!
-            let hasLow = false
-            let hasHigh = false
-            for (const u of adj.get(v) ?? []) {
-                const ru = rk.get(u)
-                if (ru === undefined) continue
-                if (ru < rv) hasLow = true
-                if (ru > rv) hasHigh = true
+function findShortestPath(adj: Map<string, string[]>, start: string, target: string): string[] {
+    if (start === target) return [start]
+    const prev = new Map<string, string | null>()
+    prev.set(start, null)
+    const q: string[] = [start]
+    while (q.length > 0) {
+        const u = q.shift()!
+        if (u === target) break
+        for (const v of adj.get(u) ?? []) {
+            if (!prev.has(v)) {
+                prev.set(v, u)
+                q.push(v)
             }
-            if (!hasLow || !hasHigh) return false
         }
-        return true
     }
-    const initial = [s, ...sortedMid, t]
-    if (check(initial)) return initial
-    const placed = new Set<string>([s])
-    const result: string[] = [s]
-    let calls = 0
-    const dfs = (): boolean => {
-        if (++calls > 600) return false
-        if (result.length === verts.length - 1) {
-            result.push(t)
-            if (check(result)) return true
-            result.pop()
-            return false
-        }
-        for (const v of sortedMid) {
-            if (placed.has(v)) continue
-            const nbrs = adj.get(v) ?? []
-            let hasLow = false
-            let hasHigh = false
-            for (const u of nbrs) {
-                if (placed.has(u)) hasLow = true
-                else hasHigh = true
-            }
-            if (!hasLow || !hasHigh) continue
-            placed.add(v)
-            result.push(v)
-            if (dfs()) return true
-            result.pop()
-            placed.delete(v)
-        }
-        return false
+    if (!prev.has(target)) return [start]
+    const path: string[] = []
+    let cur: string | null = target
+    while (cur !== null) {
+        path.push(cur)
+        cur = prev.get(cur) ?? null
     }
-    if (dfs()) return result
-    return initial
+    path.reverse()
+    return path
 }
 interface FloodEdge {
     from: HexPoint
@@ -285,7 +244,7 @@ interface FloodEdge {
 }
 function buildFloodSchedule(mod: CompiledModule, entryKey: string, exitKey: string, vertexCoords: Map<string, HexPoint>): { edges: FloodEdge[]; duration: number } {
     if (entryKey === exitKey) {
-        if (mod.isHollow && mod.cycle.length >= 4) {
+        if (mod.cycle.length >= 4) {
             const verts = mod.cycle.slice(0, mod.cycle.length - 1)
             let idx = 0
             for (let i = 0; i < verts.length; i++) {
@@ -311,38 +270,17 @@ function buildFloodSchedule(mod: CompiledModule, entryKey: string, exitKey: stri
         }
         return { edges: [], duration: 0.5 }
     }
-    const verts = Array.from(mod.vertexKeys)
-    const ord = findBipolarOrder(verts, mod.adj, entryKey, exitKey) ?? [entryKey, ...verts.filter((v) => v !== entryKey && v !== exitKey), exitKey]
-    const rk = new Map<string, number>()
-    for (let i = 0; i < ord.length; i++) rk.set(ord[i], i)
-    const outMap = new Map<string, string[]>()
-    for (const [pa, pb] of mod.edges) {
-        const ak = hexKey(pa[0], pa[1])
-        const bk = hexKey(pb[0], pb[1])
-        const from = (rk.get(ak) ?? 0) < (rk.get(bk) ?? 0) ? ak : bk
-        const to = (rk.get(ak) ?? 0) < (rk.get(bk) ?? 0) ? bk : ak
-        if (!outMap.has(from)) outMap.set(from, [])
-        outMap.get(from)!.push(to)
+    const path = findShortestPath(mod.adj, entryKey, exitKey)
+    const edges: FloodEdge[] = []
+    for (let i = 0; i < path.length - 1; i++) {
+        edges.push({
+            from: vertexCoords.get(path[i])!,
+            to: vertexCoords.get(path[i + 1])!,
+            startTime: i,
+            endTime: i + 1
+        })
     }
-    const arr = new Map<string, number>()
-    arr.set(entryKey, 0)
-    const scheduled: FloodEdge[] = []
-    let maxT = 0
-    for (const u of ord) {
-        const tu = arr.get(u) ?? 0
-        for (const v of outMap.get(u) ?? []) {
-            scheduled.push({
-                from: vertexCoords.get(u)!,
-                to: vertexCoords.get(v)!,
-                startTime: tu,
-                endTime: tu + 1
-            })
-            if (tu + 1 > maxT) maxT = tu + 1
-            const prev = arr.get(v)
-            if (prev === undefined || tu + 1 < prev) arr.set(v, tu + 1)
-        }
-    }
-    return { edges: scheduled, duration: Math.max(1, maxT) }
+    return { edges, duration: Math.max(1, edges.length) }
 }
 export function compileSpell(spell: SpellData): CompiledSpell {
     const edgeMap = new Map<string, HexEdge>()
@@ -934,18 +872,17 @@ export class SpellThread {
         }
         if (!this.activeFlood) return []
         const fl = this.activeFlood
-        const out: SparkVisual[] = []
         for (const e of fl.edges) {
             if (fl.elapsed >= e.startTime && fl.elapsed <= e.endTime) {
                 const span = Math.max(0.001, e.endTime - e.startTime)
-                out.push({
+                return [{
                     from: e.from,
                     to: e.to,
                     progress: Math.min(1, Math.max(0, (fl.elapsed - e.startTime) / span))
-                })
+                }]
             }
         }
-        return out
+        return []
     }
     init(bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
         if (this.initialized || !this.active || !this.spell.startKey) return
