@@ -1,5 +1,5 @@
 import './style.css'
-import type { AppMode, CompiledSpell, GlyphCategory, GlyphId, LastActionLog, SlotKey, TutorialStepId } from './types'
+import type { AppMode, CompiledSpell, GlyphCategory, LastActionLog, SlotKey, TutorialStepId } from './types'
 import { GLYPH_LIST } from './glyphs'
 import { createDefaultGrimoire, decodeStarCode, encodeStarCode, formatKeyCode, getRecipeSpell, getTutorialSpell, loadGrimoire, loadKeybinds, saveGrimoire, saveKeybinds, SLOT_KEYS } from './codec'
 import { HexEditor, type EditorTool } from './editor'
