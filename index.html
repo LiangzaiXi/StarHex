@@ -21,6 +21,7 @@
       </nav>
       <div class="top-actions">
         <button id="muteBtn" class="gold-outline" type="button">音效开</button>
+        <button id="tutorialBtn" class="gold-outline" type="button" data-i18n="tutorialBtn"></button>
         <button id="manualBtn" class="gold-outline" data-i18n="manualBtn"></button>
         <select id="langSelect" aria-label="Language">
           <option value="auto" id="autoLangOption"></option>
@@ -77,6 +78,25 @@
               class="kbd">Del</kbd></button>
           <button id="resetBtn" class="tool-hotkey"><span data-i18n="resetBtn"></span><kbd class="kbd">0</kbd></button>
         </div>
+        <div id="tutorialCard" class="float-panel tutorial-card hidden">
+          <div class="tutorial-head">
+            <div class="tutorial-head-left">
+              <span id="tutorialStepBadge" class="tutorial-step-badge"></span>
+              <span id="tutorialStatusEl" class="tutorial-status">·</span>
+            </div>
+            <button id="tutorialSkipBtn" class="mini-btn" type="button" data-i18n="tutorialSkip"></button>
+          </div>
+          <div id="tutorialTitleEl" class="tutorial-title"></div>
+          <p id="tutorialGoalEl" class="tutorial-goal"></p>
+          <p id="tutorialHintEl" class="tutorial-hint"></p>
+          <div class="tutorial-actions">
+            <button id="tutorialPrevBtn" class="mini-btn" type="button" data-i18n="tutorialPrev"></button>
+            <button id="tutorialLoadBtn" class="mini-btn tutorial-load-btn" type="button"
+              data-i18n="tutorialLoad"></button>
+            <button id="tutorialNextBtn" class="mini-btn tutorial-next-btn" type="button"
+              data-i18n="tutorialNext"></button>
+          </div>
+        </div>
         <aside class="float-panel prep-drawer">
           <div class="drawer-head">
             <span class="drawer-title" data-i18n="drawerTitle"></span>
@@ -110,6 +130,7 @@
           <button id="restartBattleBtn" data-i18n="restartBattleBtn"></button>
           <button id="backPrepBtn" class="gold-outline" data-i18n="backPrepBtn"></button>
         </div>
+        <div id="reactionBadge" class="reaction-badge"></div>
         <div class="combat-bottom">
           <div id="combatStackText" class="stack-pill"></div>
           <div id="combatHotbar" class="hotbar">

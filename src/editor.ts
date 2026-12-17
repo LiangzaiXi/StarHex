@@ -525,9 +525,9 @@ export class HexEditor {
         }
         for (const mod of this.compiled.modules) {
             const flashAlpha = flashMap.get(mod.id) ?? 0
-            const isTrigger = mod.triggerKind !== null
+            const isCyan = mod.isPhysics
             const isViolet = mod.isGate || mod.isDiode
-            const isForm = mod.form !== null
+            const isBright = mod.isEntity
             const polyPts = mod.cycle.length >= 4 ? mod.cycle.slice(0, mod.cycle.length - 1).map(([q, r]) => {
                 const w = this.hexToWorld(q, r)
                 return this.worldToScreen(w.x, w.y)
@@ -542,12 +542,12 @@ export class HexEditor {
                 ctx.closePath()
                 if (!mod.reachable) {
                     ctx.fillStyle = 'rgba(130, 145, 175, 0.05)'
-                } else if (isTrigger) {
+                } else if (isCyan) {
                     ctx.fillStyle = `rgba(110, 214, 255, ${0.12 + flashAlpha * 0.24})`
                 } else if (isViolet) {
                     ctx.fillStyle = `rgba(198, 162, 255, ${0.12 + flashAlpha * 0.24})`
-                } else if (isForm) {
-                    ctx.fillStyle = `rgba(245, 207, 122, ${0.12 + flashAlpha * 0.24})`
+                } else if (isBright) {
+                    ctx.fillStyle = `rgba(245, 207, 122, ${0.13 + flashAlpha * 0.24})`
                 } else {
                     ctx.fillStyle = `rgba(232, 198, 126, ${0.07 + flashAlpha * 0.2})`
                 }
@@ -556,10 +556,10 @@ export class HexEditor {
             ctx.lineCap = 'round'
             ctx.lineJoin = 'round'
             if (mod.reachable) {
-                ctx.shadowColor = flashAlpha > 0 ? 'rgba(255, 255, 255, 0.9)' : (isTrigger ? 'rgba(110, 214, 255, 0.35)' : (isViolet ? 'rgba(198, 162, 255, 0.35)' : 'rgba(245, 207, 122, 0.32)'))
+                ctx.shadowColor = flashAlpha > 0 ? 'rgba(255, 255, 255, 0.9)' : (isCyan ? 'rgba(110, 214, 255, 0.35)' : (isViolet ? 'rgba(198, 162, 255, 0.35)' : 'rgba(245, 207, 122, 0.32)'))
                 ctx.shadowBlur = (flashAlpha > 0 ? 14 : 6) * this.zoom
-                ctx.strokeStyle = flashAlpha > 0 ? '#ffffff' : (isTrigger ? '#90e2ff' : (isViolet ? '#d8bdff' : (isForm ? '#fcebc6' : '#ebd098')))
-                ctx.lineWidth = Math.max(2.1, ((isForm ? 3.6 : 2.9) + flashAlpha * 1.9) * this.zoom)
+                ctx.strokeStyle = flashAlpha > 0 ? '#ffffff' : (isCyan ? '#90e2ff' : (isViolet ? '#d8bdff' : (isBright ? '#fcebc6' : '#ebd098')))
+                ctx.lineWidth = Math.max(2.1, ((isBright ? 3.6 : 2.9) + flashAlpha * 1.9) * this.zoom)
             } else {
                 ctx.setLineDash([5 * this.zoom, 6 * this.zoom])
                 ctx.strokeStyle = 'rgba(130, 145, 175, 0.3)'
@@ -579,7 +579,7 @@ export class HexEditor {
                 const cs = this.worldToScreen(mod.centroid.x * this.hexSize, mod.centroid.y * this.hexSize)
                 const short = tGlyph(mod.glyph).short
                 const label = mod.size > 1 ? `${short}·${mod.size}` : short
-                this.drawBadge(ctx, cs.x, cs.y, label, flashAlpha > 0, isTrigger ? 'cyan' : (isViolet ? 'violet' : 'gold'))
+                this.drawBadge(ctx, cs.x, cs.y, label, flashAlpha > 0, isCyan ? 'cyan' : (isViolet ? 'violet' : 'gold'))
             }
             ctx.restore()
         }
@@ -599,9 +599,6 @@ export class HexEditor {
                 ctx.setLineDash([8 * this.zoom, 5 * this.zoom])
                 ctx.strokeStyle = 'rgba(218, 228, 250, 0.88)'
                 ctx.lineWidth = Math.max(1.8, 2.5 * this.zoom)
-            } else if (w.isTriggerEdge) {
-                ctx.strokeStyle = 'rgba(138, 222, 255, 0.84)'
-                ctx.lineWidth = Math.max(2, 2.6 * this.zoom)
             } else {
                 ctx.strokeStyle = 'rgba(214, 186, 128, 0.84)'
                 ctx.lineWidth = Math.max(1.8, 2.5 * this.zoom)

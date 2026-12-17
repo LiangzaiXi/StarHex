@@ -1,28 +1,9 @@
-import type { ArenaState, CompiledModule, CompiledSpell, CompiledWire, ElementType, FormType, GlyphId, HexEdge, HexPoint, PayloadSpec, SlotKey, SparkVisual, SpellCastEvent, SpellData, SpellPouch } from './types'
-import { buildOrientedTemplates, canonicalEdge, edgeKey, GLYPH_LIST, GLYPH_MAP, hexDir, hexKey, hexToCartesian, resolveFusion, stepHex } from './glyphs'
+import type { CompiledModule, CompiledSpell, CompiledWire, FocusSnapshot, GlyphId, HexEdge, HexPoint, LastActionLog, SlotKey, SparkVisual, SpellData, WorldBridge } from './types'
+import { buildOrientedTemplates, canonicalEdge, edgeKey, GLYPH_LIST, GLYPH_MAP, hexDir, hexKey, hexToCartesian, stepHex } from './glyphs'
 export { hexDir, hexKey }
-const MAX_SPARKS_PER_THREAD = 8
 const CHORDED_TEMPLATES = GLYPH_LIST.filter((g) => !g.isHollowForm)
     .sort((a, b) => b.previewEdges.length - a.previewEdges.length)
     .map((def) => ({ def, templates: buildOrientedTemplates(def.previewEdges, def.diodeIn, def.diodeOut) }))
-export function createEmptyPouch(): SpellPouch {
-    return {
-        elements: [],
-        split: 1,
-        pierce: 0,
-        homing: false,
-        amp: 1
-    }
-}
-function clonePouch(p: SpellPouch): SpellPouch {
-    return {
-        elements: [...p.elements],
-        split: p.split,
-        pierce: p.pierce,
-        homing: p.homing,
-        amp: p.amp
-    }
-}
 function computeCentroid(pts: HexPoint[]): { x: number; y: number } {
     let sx = 0
     let sy = 0
@@ -104,27 +85,20 @@ interface ModuleExit {
     touchModId?: string
     dirAngle: number
 }
-function collectModuleExits(
-    spell: CompiledSpell,
-    mod: CompiledModule,
-    entryKey: string,
-    prevKey: string | null,
-    blockedModIds: Set<string>
-): { all: ModuleExit[]; main: ModuleExit[]; payload: ModuleExit[] } {
+function collectModuleExits(spell: CompiledSpell, mod: CompiledModule, entryKey: string, prevKey: string | null): ModuleExit[] {
     const vc = spell.vertexCoords
     if (mod.isDiode) {
-        if (entryKey !== mod.diodeInKey || !mod.diodeOutKey) {
-            return { all: [], main: [], payload: [] }
-        }
+        if (entryKey !== mod.diodeInKey || !mod.diodeOutKey) return []
         const outKey = mod.diodeOutKey
         const outPt = vc.get(outKey)!
         const outC = hexToCartesian(outPt[0], outPt[1])
+        const inPt = vc.get(entryKey)!
+        const inC = hexToCartesian(inPt[0], inPt[1])
+        const refAngle = Math.atan2(outC.y - inC.y, outC.x - inC.x)
         const diodeExits: ModuleExit[] = []
         for (const nbr of spell.wireAdj.get(outKey) ?? []) {
             if (outKey === entryKey && nbr === prevKey) continue
             if (mod.vertexKeys.has(nbr)) continue
-            const nbrMods = spell.modulesByVertex.get(nbr) ?? []
-            if (nbrMods.some((m) => blockedModIds.has(m.id))) continue
             const nPt = vc.get(nbr)!
             const nC = hexToCartesian(nPt[0], nPt[1])
             diodeExits.push({
@@ -135,7 +109,7 @@ function collectModuleExits(
             })
         }
         for (const other of spell.modulesByVertex.get(outKey) ?? []) {
-            if (other.id === mod.id || blockedModIds.has(other.id)) continue
+            if (other.id === mod.id) continue
             if (other.isDiode && outKey !== other.diodeInKey) continue
             diodeExits.push({
                 kind: 'touch',
@@ -145,7 +119,7 @@ function collectModuleExits(
                 dirAngle: Math.atan2(other.centroid.y - outC.y, other.centroid.x - outC.x)
             })
         }
-        return { all: diodeExits, main: diodeExits, payload: [] }
+        return diodeExits.sort((a, b) => Math.abs(angleDiff(a.dirAngle, refAngle)) - Math.abs(angleDiff(b.dirAngle, refAngle)))
     }
     const entryPt = vc.get(entryKey)!
     const entryC = hexToCartesian(entryPt[0], entryPt[1])
@@ -167,8 +141,6 @@ function collectModuleExits(
         for (const nbr of spell.wireAdj.get(vk) ?? []) {
             if (vk === entryKey && nbr === prevKey) continue
             if (mod.vertexKeys.has(nbr)) continue
-            const nbrMods = spell.modulesByVertex.get(nbr) ?? []
-            if (nbrMods.some((m) => blockedModIds.has(m.id))) continue
             const nPt = vc.get(nbr)!
             const nC = hexToCartesian(nPt[0], nPt[1])
             pushExit(vk, {
@@ -179,7 +151,7 @@ function collectModuleExits(
             })
         }
         for (const other of spell.modulesByVertex.get(vk) ?? []) {
-            if (other.id === mod.id || blockedModIds.has(other.id)) continue
+            if (other.id === mod.id) continue
             if (other.isDiode && vk !== other.diodeInKey) continue
             pushExit(vk, {
                 kind: 'touch',
@@ -191,27 +163,17 @@ function collectModuleExits(
         }
     }
     const chosen = farExits.length > 0 ? farExits : entryExits
-    const rankByAngle = (list: ModuleExit[]): ModuleExit[] => {
-        return [...list].sort((a, b) => {
-            const aPt = vc.get(a.fromKey)!
-            const bPt = vc.get(b.fromKey)!
-            const aC = hexToCartesian(aPt[0], aPt[1])
-            const bC = hexToCartesian(bPt[0], bPt[1])
-            const aPosAng = a.fromKey === entryKey ? a.dirAngle : Math.atan2(aC.y - entryC.y, aC.x - entryC.x)
-            const bPosAng = b.fromKey === entryKey ? b.dirAngle : Math.atan2(bC.y - entryC.y, bC.x - entryC.x)
-            const da = Math.abs(angleDiff(aPosAng, inAngle)) * 0.7 + Math.abs(angleDiff(a.dirAngle, inAngle)) * 0.3
-            const db = Math.abs(angleDiff(bPosAng, inAngle)) * 0.7 + Math.abs(angleDiff(b.dirAngle, inAngle)) * 0.3
-            return da - db
-        })
-    }
-    const ordered = rankByAngle(chosen)
-    if (mod.triggerKind) {
-        if (ordered.length <= 1) {
-            return { all: ordered, main: [], payload: ordered }
-        }
-        return { all: ordered, main: [ordered[0]], payload: ordered.slice(1) }
-    }
-    return { all: ordered, main: ordered, payload: [] }
+    return [...chosen].sort((a, b) => {
+        const aPt = vc.get(a.fromKey)!
+        const bPt = vc.get(b.fromKey)!
+        const aC = hexToCartesian(aPt[0], aPt[1])
+        const bC = hexToCartesian(bPt[0], bPt[1])
+        const aPosAng = a.fromKey === entryKey ? a.dirAngle : Math.atan2(aC.y - entryC.y, aC.x - entryC.x)
+        const bPosAng = b.fromKey === entryKey ? b.dirAngle : Math.atan2(bC.y - entryC.y, bC.x - entryC.x)
+        const da = Math.abs(angleDiff(aPosAng, inAngle)) * 0.7 + Math.abs(angleDiff(a.dirAngle, inAngle)) * 0.3
+        const db = Math.abs(angleDiff(bPosAng, inAngle)) * 0.7 + Math.abs(angleDiff(b.dirAngle, inAngle)) * 0.3
+        return da - db
+    })
 }
 function bfsDistances(adj: Map<string, string[]>, start: string): Map<string, number> {
     const dist = new Map<string, number>()
@@ -321,12 +283,7 @@ interface FloodEdge {
     startTime: number
     endTime: number
 }
-function buildFloodSchedule(
-    mod: CompiledModule,
-    entryKey: string,
-    exitKey: string,
-    vertexCoords: Map<string, HexPoint>
-): { edges: FloodEdge[]; duration: number } {
+function buildFloodSchedule(mod: CompiledModule, entryKey: string, exitKey: string, vertexCoords: Map<string, HexPoint>): { edges: FloodEdge[]; duration: number } {
     if (entryKey === exitKey) {
         if (mod.isHollow && mod.cycle.length >= 4) {
             const verts = mod.cycle.slice(0, mod.cycle.length - 1)
@@ -347,60 +304,6 @@ function buildFloodSchedule(
                 })
             }
             return { edges, duration: verts.length }
-        }
-        const sNbrs = mod.adj.get(entryKey) ?? []
-        for (const uIn of sNbrs) {
-            const vAdj = new Map<string, string[]>()
-            const vList: string[] = ['__SOUT__', '__SIN__']
-            for (const vk of mod.vertexKeys) {
-                if (vk !== entryKey) vList.push(vk)
-            }
-            const addV = (a: string, b: string): void => {
-                if (!vAdj.has(a)) vAdj.set(a, [])
-                if (!vAdj.has(b)) vAdj.set(b, [])
-                if (!vAdj.get(a)!.includes(b)) vAdj.get(a)!.push(b)
-                if (!vAdj.get(b)!.includes(a)) vAdj.get(b)!.push(a)
-            }
-            const vEdges: Array<[string, string]> = []
-            for (const [pa, pb] of mod.edges) {
-                const ak = hexKey(pa[0], pa[1])
-                const bk = hexKey(pb[0], pb[1])
-                let ma = ak
-                let mb = bk
-                if (ak === entryKey) ma = bk === uIn ? '__SIN__' : '__SOUT__'
-                if (bk === entryKey) mb = ak === uIn ? '__SIN__' : '__SOUT__'
-                addV(ma, mb)
-                vEdges.push([ma, mb])
-            }
-            const ord = findBipolarOrder(vList, vAdj, '__SOUT__', '__SIN__')
-            if (!ord) continue
-            const rk = new Map<string, number>()
-            for (let i = 0; i < ord.length; i++) rk.set(ord[i], i)
-            const outMap = new Map<string, string[]>()
-            for (const [a, b] of vEdges) {
-                const from = rk.get(a)! < rk.get(b)! ? a : b
-                const to = rk.get(a)! < rk.get(b)! ? b : a
-                if (!outMap.has(from)) outMap.set(from, [])
-                outMap.get(from)!.push(to)
-            }
-            const arr = new Map<string, number>()
-            arr.set('__SOUT__', 0)
-            const scheduled: FloodEdge[] = []
-            let maxT = 0
-            const ptOf = (k: string): HexPoint => vertexCoords.get(k === '__SOUT__' || k === '__SIN__' ? entryKey : k)!
-            for (const u of ord) {
-                const tu = arr.get(u)
-                if (tu === undefined) continue
-                for (const v of outMap.get(u) ?? []) {
-                    scheduled.push({ from: ptOf(u), to: ptOf(v), startTime: tu, endTime: tu + 1 })
-                    if (tu + 1 > maxT) maxT = tu + 1
-                    const prev = arr.get(v)
-                    if (prev === undefined || tu + 1 < prev) arr.set(v, tu + 1)
-                }
-            }
-            if (scheduled.length === mod.edges.length && maxT > 0) {
-                return { edges: scheduled, duration: maxT }
-            }
         }
         const far = findFarthestVertex(mod, entryKey, vertexCoords)
         if (far !== entryKey) {
@@ -458,14 +361,7 @@ export function compileSpell(spell: SpellData): CompiledSpell {
     const moduleMap = new Map<string, CompiledModule>()
     const modulesByVertex = new Map<string, CompiledModule[]>()
     const allVerts = Array.from(vertexCoords.values()).sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1]))
-    const registerModule = (
-        glyph: GlyphId,
-        size: number,
-        edges: HexEdge[],
-        cycle: HexPoint[],
-        diodeInKey: string | null = null,
-        diodeOutKey: string | null = null
-    ): boolean => {
+    const registerModule = (glyph: GlyphId, size: number, edges: HexEdge[], cycle: HexPoint[], diodeInKey: string | null = null, diodeOutKey: string | null = null): boolean => {
         const eKeys = new Set<string>()
         const vKeys = new Set<string>()
         const uniqueVerts: HexPoint[] = []
@@ -497,8 +393,9 @@ export function compileSpell(spell: SpellData): CompiledSpell {
             id: `m${modules.length}`,
             glyph,
             category: def.category,
-            form: def.form ?? null,
-            triggerKind: def.triggerKind ?? null,
+            isEntity: def.category === 'entity',
+            isPhysics: def.category === 'physics',
+            isSensor: def.category === 'sensor',
             isGate: Boolean(def.isGate),
             isDiode: Boolean(def.isDiode),
             diodeInKey,
@@ -578,7 +475,7 @@ export function compileSpell(spell: SpellData): CompiledSpell {
                 const legs: Array<[number, number]> = []
                 for (let k = 0; k < 6; k++) legs.push([(d + k) % 6, sz])
                 const res = traceHollow(v, legs)
-                if (res) registerModule('FORM_NOVA', sz, res.edges, res.cycle)
+                if (res) registerModule('ENT_RELEASE', sz, res.edges, res.cycle)
             }
         }
     }
@@ -594,23 +491,7 @@ export function compileSpell(spell: SpellData): CompiledSpell {
                     [(d + flip * 5 + 6) % 6, 1]
                 ]
                 const res = traceHollow(v, legs)
-                if (res) registerModule('FORM_DASH', 1, res.edges, res.cycle)
-            }
-        }
-    }
-    for (const w of [3, 2]) {
-        for (const v of allVerts) {
-            for (let d = 0; d < 6; d++) {
-                for (const flip of [1, -1]) {
-                    const legs: Array<[number, number]> = [
-                        [d, w],
-                        [(d + flip + 6) % 6, 1],
-                        [(d + 3) % 6, w],
-                        [(d + flip + 9) % 6, 1]
-                    ]
-                    const res = traceHollow(v, legs)
-                    if (res) registerModule('FORM_BEAM', w - 1, res.edges, res.cycle)
-                }
+                if (res) registerModule('PHY_FORCE', 1, res.edges, res.cycle)
             }
         }
     }
@@ -625,7 +506,7 @@ export function compileSpell(spell: SpellData): CompiledSpell {
                         [(d + flip * 4 + 6) % 6, sz]
                     ]
                     const res = traceHollow(v, legs)
-                    if (res) registerModule('FORM_TRAP', sz, res.edges, res.cycle)
+                    if (res) registerModule('ENT_FOCUS', sz, res.edges, res.cycle)
                 }
             }
         }
@@ -634,7 +515,7 @@ export function compileSpell(spell: SpellData): CompiledSpell {
         for (const v of allVerts) {
             for (let d = 0; d < 6; d++) {
                 const res = traceHollow(v, [[d, sz], [(d + 1) % 6, sz], [(d + 3) % 6, sz], [(d + 4) % 6, sz]])
-                if (res) registerModule('FORM_SHIELD', sz, res.edges, res.cycle)
+                if (res) registerModule('ENT_HOME', sz, res.edges, res.cycle)
             }
         }
     }
@@ -642,7 +523,7 @@ export function compileSpell(spell: SpellData): CompiledSpell {
         for (const v of allVerts) {
             for (let d = 0; d < 6; d++) {
                 const res = traceHollow(v, [[d, sz], [(d + 2) % 6, sz], [(d + 4) % 6, sz]])
-                if (res) registerModule('FORM_BOLT', sz, res.edges, res.cycle)
+                if (res) registerModule('ENT_CORE', sz, res.edges, res.cycle)
             }
         }
     }
@@ -665,7 +546,6 @@ export function compileSpell(spell: SpellData): CompiledSpell {
             bKey,
             reachable: false,
             flowDir: 0,
-            isTriggerEdge: false,
             isDashed: false
         }
         wireList.push(w)
@@ -688,14 +568,12 @@ export function compileSpell(spell: SpellData): CompiledSpell {
     if (startKey) {
         const visited = new Set<string>()
         const mainGraph = new Map<string, Set<string>>()
-        const makeSid = (v: string, prev: string | null, inMod: string | null, inTrig: boolean): string => `${v}|${prev ?? ''}|${inMod ?? ''}|${inTrig ? 1 : 0}`
+        const makeSid = (v: string, prev: string | null, inMod: string | null): string => `${v}|${prev ?? ''}|${inMod ?? ''}`
         const addMainEdge = (u: string, v: string): void => {
             if (!mainGraph.has(u)) mainGraph.set(u, new Set())
             mainGraph.get(u)!.add(v)
         }
-        const queue: Array<{ v: string; prev: string | null; inMod: string | null; inTrig: boolean; blocked: string[] }> = [
-            { v: startKey, prev: null, inMod: null, inTrig: false, blocked: [] }
-        ]
+        const queue: Array<{ v: string; prev: string | null; inMod: string | null }> = [{ v: startKey, prev: null, inMod: null }]
         const orderWireNbrs = (vk: string, prev: string | null, nbrs: string[]): string[] => {
             if (nbrs.length <= 1) return nbrs
             const uc = hexToCartesian(vertexCoords.get(vk)![0], vertexCoords.get(vk)![1])
@@ -714,66 +592,49 @@ export function compileSpell(spell: SpellData): CompiledSpell {
         }
         while (queue.length > 0) {
             const cur = queue.shift()!
-            const sid = makeSid(cur.v, cur.prev, cur.inMod, cur.inTrig)
+            const sid = makeSid(cur.v, cur.prev, cur.inMod)
             if (visited.has(sid)) continue
             visited.add(sid)
-            const blockedSet = new Set(cur.blocked)
-            const modsHere = (modulesByVertex.get(cur.v) ?? []).filter((m) => m.id !== cur.inMod && !blockedSet.has(m.id) && !(m.isDiode && cur.v !== m.diodeInKey))
+            const modsHere = (modulesByVertex.get(cur.v) ?? []).filter((m) => m.id !== cur.inMod && !(m.isDiode && cur.v !== m.diodeInKey))
             if (modsHere.length > 0) {
-                for (const m of modsHere) {
-                    m.reachable = true
-                    const exits = collectModuleExits(compiled, m, cur.v, cur.prev, blockedSet)
-                    for (let i = 0; i < exits.main.length; i++) {
-                        const ex = exits.main[i]
-                        if (ex.kind === 'wire') {
-                            const ek = edgeKey(vertexCoords.get(ex.fromKey)!, vertexCoords.get(ex.toKey)!)
-                            const w = wireMap.get(ek)
-                            if (w) {
-                                w.reachable = true
-                                if (cur.inTrig) w.isTriggerEdge = true
-                                if (w.flowDir === 0) w.flowDir = w.aKey === ex.fromKey ? 1 : -1
-                                if (m.isGate && i >= 1) w.isDashed = true
-                            }
-                            const nsid = makeSid(ex.toKey, ex.fromKey, null, cur.inTrig)
-                            if (!cur.inTrig) addMainEdge(sid, nsid)
-                            queue.push({ v: ex.toKey, prev: ex.fromKey, inMod: null, inTrig: cur.inTrig, blocked: cur.blocked })
-                        } else {
-                            const nsid = makeSid(ex.fromKey, cur.v, m.id, cur.inTrig)
-                            if (!cur.inTrig) addMainEdge(sid, nsid)
-                            queue.push({ v: ex.fromKey, prev: cur.v, inMod: m.id, inTrig: cur.inTrig, blocked: cur.blocked })
+                const m = modsHere[0]
+                m.reachable = true
+                const exits = collectModuleExits(compiled, m, cur.v, cur.prev)
+                const takeCount = m.isGate ? Math.min(2, exits.length) : Math.min(1, exits.length)
+                for (let i = 0; i < takeCount; i++) {
+                    const ex = exits[i]
+                    if (ex.kind === 'wire') {
+                        const ek = edgeKey(vertexCoords.get(ex.fromKey)!, vertexCoords.get(ex.toKey)!)
+                        const w = wireMap.get(ek)
+                        if (w) {
+                            w.reachable = true
+                            if (w.flowDir === 0) w.flowDir = w.aKey === ex.fromKey ? 1 : -1
+                            if (m.isGate && i === 1) w.isDashed = true
                         }
-                    }
-                    for (const ex of exits.payload) {
-                        const nextBlocked = [...cur.blocked, m.id]
-                        if (ex.kind === 'wire') {
-                            const ek = edgeKey(vertexCoords.get(ex.fromKey)!, vertexCoords.get(ex.toKey)!)
-                            const w = wireMap.get(ek)
-                            if (w) {
-                                w.reachable = true
-                                w.isTriggerEdge = true
-                                if (w.flowDir === 0) w.flowDir = w.aKey === ex.fromKey ? 1 : -1
-                            }
-                            queue.push({ v: ex.toKey, prev: ex.fromKey, inMod: null, inTrig: true, blocked: nextBlocked })
-                        } else {
-                            queue.push({ v: ex.fromKey, prev: cur.v, inMod: m.id, inTrig: true, blocked: nextBlocked })
-                        }
+                        const nsid = makeSid(ex.toKey, ex.fromKey, null)
+                        addMainEdge(sid, nsid)
+                        queue.push({ v: ex.toKey, prev: ex.fromKey, inMod: null })
+                    } else {
+                        const nsid = makeSid(ex.fromKey, cur.v, m.id)
+                        addMainEdge(sid, nsid)
+                        queue.push({ v: ex.fromKey, prev: cur.v, inMod: m.id })
                     }
                 }
                 continue
             }
-            const rawNbrs = (wireAdj.get(cur.v) ?? []).filter((n) => n !== cur.prev && !(modulesByVertex.get(n) ?? []).some((m) => blockedSet.has(m.id)))
+            const rawNbrs = (wireAdj.get(cur.v) ?? []).filter((n) => n !== cur.prev)
             const chosen = orderWireNbrs(cur.v, cur.prev, rawNbrs)
-            for (const nxt of chosen) {
+            if (chosen.length > 0) {
+                const nxt = chosen[0]
                 const ek = edgeKey(vertexCoords.get(cur.v)!, vertexCoords.get(nxt)!)
                 const w = wireMap.get(ek)
                 if (w) {
                     w.reachable = true
-                    if (cur.inTrig) w.isTriggerEdge = true
                     if (w.flowDir === 0) w.flowDir = w.aKey === cur.v ? 1 : -1
                 }
-                const nsid = makeSid(nxt, cur.v, null, cur.inTrig)
-                if (!cur.inTrig) addMainEdge(sid, nsid)
-                queue.push({ v: nxt, prev: cur.v, inMod: null, inTrig: cur.inTrig, blocked: cur.blocked })
+                const nsid = makeSid(nxt, cur.v, null)
+                addMainEdge(sid, nsid)
+                queue.push({ v: nxt, prev: cur.v, inMod: null })
             }
         }
         const color = new Map<string, number>()
@@ -807,417 +668,404 @@ export function compileSpell(spell: SpellData): CompiledSpell {
 export function hasSpellLoop(spell: CompiledSpell): boolean {
     return spell.hasLoop
 }
+interface PreviewCore {
+    id: number
+    distToEnemy: number
+    speed: number
+    vitality: number
+    contacts: number
+    hitOnce: boolean
+    heat: number
+    charge: number
+    density: number
+    alive: boolean
+}
+export class PreviewWorldBridge implements WorldBridge {
+    private nextId: number
+    private wizardHeat: number
+    private wizardCharge: number
+    private wizardDensity: number
+    private wizardContacts: number
+    private enemyVitality: number
+    private enemyHeat: number
+    private enemyCharge: number
+    private enemyDensity: number
+    private enemyContacts: number
+    private cores: Map<number, PreviewCore>
+    constructor() {
+        this.nextId = 1
+        this.wizardHeat = 0
+        this.wizardCharge = 0
+        this.wizardDensity = 0
+        this.wizardContacts = 0
+        this.enemyVitality = 60
+        this.enemyHeat = 0
+        this.enemyCharge = 0
+        this.enemyDensity = 0
+        this.enemyContacts = 0
+        this.cores = new Map()
+    }
+    reset(): void {
+        this.nextId = 1
+        this.wizardHeat = 0
+        this.wizardCharge = 0
+        this.wizardDensity = 0
+        this.wizardContacts = 0
+        this.enemyVitality = 60
+        this.enemyHeat = 0
+        this.enemyCharge = 0
+        this.enemyDensity = 0
+        this.enemyContacts = 0
+        this.cores.clear()
+    }
+    tick(dt: number): void {
+        for (const c of this.cores.values()) {
+            if (!c.alive) continue
+            c.vitality = Math.max(0, c.vitality - dt)
+            if (c.speed > 0.2) {
+                c.distToEnemy = Math.max(0, c.distToEnemy - c.speed * dt)
+                if (!c.hitOnce && c.distToEnemy <= 0.8) {
+                    c.hitOnce = true
+                    c.contacts += 1
+                    c.speed *= 0.25
+                }
+            }
+            if (c.vitality <= 0) c.alive = false
+        }
+    }
+    getFocus(focusId: number): FocusSnapshot {
+        if (focusId === -1) {
+            return {
+                id: -1,
+                kind: 'enemy',
+                alive: this.enemyVitality > 0,
+                nearestEnemyAngle: 0.72,
+                nearestEnemyDist: 0,
+                nearbyEnemyCount: 3,
+                aimAngle: 0,
+                moveAngle: 0,
+                vitality: Number(this.enemyVitality.toFixed(1)),
+                contacts: this.enemyContacts,
+                heat: this.enemyHeat,
+                charge: this.enemyCharge,
+                density: this.enemyDensity
+            }
+        }
+        const core = this.cores.get(focusId)
+        if (core) {
+            return {
+                id: core.id,
+                kind: 'core',
+                alive: core.alive,
+                nearestEnemyAngle: 0.72,
+                nearestEnemyDist: Number(core.distToEnemy.toFixed(2)),
+                nearbyEnemyCount: 3,
+                aimAngle: 0,
+                moveAngle: 0,
+                vitality: core.alive ? Number(core.vitality.toFixed(2)) : 0,
+                contacts: core.contacts,
+                heat: core.heat,
+                charge: core.charge,
+                density: core.density
+            }
+        }
+        return {
+            id: 0,
+            kind: 'wizard',
+            alive: true,
+            nearestEnemyAngle: 0.72,
+            nearestEnemyDist: 6.5,
+            nearbyEnemyCount: 3,
+            aimAngle: 0,
+            moveAngle: 0,
+            vitality: 85,
+            contacts: this.wizardContacts,
+            heat: this.wizardHeat,
+            charge: this.wizardCharge,
+            density: this.wizardDensity
+        }
+    }
+    consumeContacts(focusId: number): number {
+        if (focusId === -1) {
+            const v = this.enemyContacts
+            this.enemyContacts = 0
+            return v
+        }
+        const core = this.cores.get(focusId)
+        if (core) {
+            const v = core.contacts
+            core.contacts = 0
+            return v
+        }
+        const v = this.wizardContacts
+        this.wizardContacts = 0
+        return v
+    }
+    spawnCore(_fromFocusId: number, size: number): number {
+        const id = this.nextId++
+        this.cores.set(id, {
+            id,
+            distToEnemy: 6.5,
+            speed: 0,
+            vitality: 2.8 + size * 0.6,
+            contacts: 0,
+            hitOnce: false,
+            heat: 0,
+            charge: 0,
+            density: 0,
+            alive: true
+        })
+        return id
+    }
+    selectFocus(_fromFocusId: number, selector: number): number {
+        if (selector === 0) return 0
+        if (selector > 0) return -1
+        let latest = 0
+        for (const c of this.cores.values()) {
+            if (c.alive) latest = c.id
+        }
+        return latest
+    }
+    applyForce(focusId: number, _angle: number, strength: number, _hasExplicitAngle: boolean): void {
+        const core = this.cores.get(focusId)
+        if (core && core.alive) {
+            core.speed = Math.min(24, core.speed + strength * 0.9)
+        }
+    }
+    applyHeat(focusId: number, delta: number): void {
+        if (focusId === -1) {
+            this.enemyHeat = Math.max(-100, Math.min(100, this.enemyHeat + delta))
+            return
+        }
+        const core = this.cores.get(focusId)
+        if (core && core.alive) {
+            core.heat = Math.max(-100, Math.min(100, core.heat + delta))
+        } else {
+            this.wizardHeat = Math.max(-100, Math.min(100, this.wizardHeat + delta))
+        }
+    }
+    applyCharge(focusId: number, delta: number): void {
+        if (focusId === -1) {
+            this.enemyCharge = Math.max(-120, Math.min(120, this.enemyCharge + delta))
+            return
+        }
+        const core = this.cores.get(focusId)
+        if (core && core.alive) {
+            core.charge = Math.max(-120, Math.min(120, core.charge + delta))
+        } else {
+            this.wizardCharge = Math.max(-120, Math.min(120, this.wizardCharge + delta))
+        }
+    }
+    applyDensity(focusId: number, delta: number): void {
+        if (focusId === -1) {
+            this.enemyDensity = Math.max(0, Math.min(3, this.enemyDensity + delta))
+            return
+        }
+        const core = this.cores.get(focusId)
+        if (core && core.alive) {
+            core.density = Math.max(0, Math.min(3, core.density + delta))
+        } else {
+            this.wizardDensity = Math.max(0, Math.min(3, this.wizardDensity + delta))
+        }
+    }
+    releaseFocus(focusId: number, _size: number): number {
+        const core = this.cores.get(focusId)
+        if (core) {
+            core.alive = false
+            core.vitality = 0
+        }
+        return 0
+    }
+}
 type FloodDone =
     | { kind: 'wireArrive'; vk: string; prevKey: string }
-    | { kind: 'modDone'; modId: string; entryKey: string; prevKey: string | null; exits: ModuleExit[]; enterSimTrigger: boolean }
+    | { kind: 'modDone'; modId: string; entryKey: string; prevKey: string | null; nextExit: ModuleExit | null }
 interface ActiveFlood {
     edges: FloodEdge[]
     elapsed: number
     duration: number
     onDone: FloodDone
 }
-interface SparkRunner {
-    activeFlood: ActiveFlood | null
-    inSimTrigger: boolean
-    mainVisited: Set<string>
-    blockedModIds: Set<string>
-    simElements: ElementType[]
-    stack: number[]
-    mem: Map<number, number>
-    pouch: SpellPouch
-    alive: boolean
+interface PendingModuleEntry {
+    modId: string
+    vk: string
+    prevKey: string | null
+    manaNeed: number
 }
 export class SpellThread {
     slot: SlotKey
     spell: CompiledSpell
     edgesPerSec: number
-    simulateTriggers: boolean
-    isSubThread: boolean
-    inheritedElements: ElementType[]
-    sparks: SparkRunner[]
     active: boolean
-    pulseCount: number
-    maxPulses: number
-    lastCast: SpellCastEvent | null
-    lastStack: number[]
-    lastPouch: SpellPouch
+    focusId: number
+    mana: number
+    maxMana: number
+    manaRegen: number
+    stack: number[]
+    mem: Map<number, number>
+    lastAction: LastActionLog | null
+    executedGlyphs: Set<GlyphId>
     private initialized: boolean
-    private entryKey: string | null
-    private entryFromKey: string | null
-    private immediate: boolean
-    constructor(
-        slot: SlotKey,
-        spell: CompiledSpell,
-        edgesPerSec = 20,
-        simulateTriggers = false,
-        entryKey?: string | null,
-        entryFromKey?: string | null,
-        inheritedElements?: ElementType[],
-        maxPulses = 0,
-        immediate = true
-    ) {
+    private activeFlood: ActiveFlood | null
+    private pendingEntry: PendingModuleEntry | null
+    constructor(slot: SlotKey, spell: CompiledSpell, edgesPerSec = 18) {
         this.slot = slot
         this.spell = spell
         this.edgesPerSec = edgesPerSec
-        this.simulateTriggers = simulateTriggers
-        this.isSubThread = Boolean(entryKey)
-        this.inheritedElements = inheritedElements ? [...inheritedElements] : []
-        this.sparks = []
-        this.entryKey = entryKey ?? spell.startKey
-        this.entryFromKey = entryFromKey ?? null
-        this.immediate = immediate
+        this.focusId = 0
+        this.maxMana = 100
+        this.mana = 100
+        this.manaRegen = 42
+        this.stack = []
+        this.mem = new Map()
+        this.lastAction = null
+        this.executedGlyphs = new Set()
         this.initialized = false
-        this.active = Boolean(this.entryKey && spell.vertexCoords.has(this.entryKey))
-        this.pulseCount = 0
-        this.maxPulses = maxPulses
-        this.lastCast = null
-        this.lastStack = []
-        this.lastPouch = createEmptyPouch()
+        this.activeFlood = null
+        this.pendingEntry = null
+        this.active = Boolean(spell.startKey && spell.vertexCoords.has(spell.startKey))
     }
     getSparkStates(): SparkVisual[] {
+        if (!this.active) return []
+        if (this.pendingEntry) {
+            const pt = this.spell.vertexCoords.get(this.pendingEntry.vk)
+            if (!pt) return []
+            return [{ from: pt, to: pt, progress: 0.5 }]
+        }
+        if (!this.activeFlood) return []
+        const fl = this.activeFlood
         const out: SparkVisual[] = []
-        for (const sp of this.sparks) {
-            if (!sp.alive || !sp.activeFlood) continue
-            const fl = sp.activeFlood
-            for (const e of fl.edges) {
-                if (fl.elapsed >= e.startTime && fl.elapsed <= e.endTime) {
-                    const span = Math.max(0.001, e.endTime - e.startTime)
-                    out.push({
-                        from: e.from,
-                        to: e.to,
-                        progress: Math.min(1, Math.max(0, (fl.elapsed - e.startTime) / span))
-                    })
-                }
+        for (const e of fl.edges) {
+            if (fl.elapsed >= e.startTime && fl.elapsed <= e.endTime) {
+                const span = Math.max(0.001, e.endTime - e.startTime)
+                out.push({
+                    from: e.from,
+                    to: e.to,
+                    progress: Math.min(1, Math.max(0, (fl.elapsed - e.startTime) / span))
+                })
             }
         }
         return out
     }
-    get stack(): number[] {
-        return this.sparks[0]?.stack ?? this.lastStack
-    }
-    get pouch(): SpellPouch {
-        return this.sparks[0]?.pouch ?? this.lastPouch
-    }
-    init(state: ArenaState, emit: (ev: SpellCastEvent) => void, onPulse?: (id: string, pt: HexPoint) => void): void {
-        if (this.initialized || !this.active || !this.entryKey) return
+    init(bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
+        if (this.initialized || !this.active || !this.spell.startKey) return
         this.initialized = true
-        const blocked = new Set<string>()
-        let prevKey = this.entryFromKey
-        if (this.entryFromKey && this.entryFromKey.startsWith('MOD:')) {
-            blocked.add(this.entryFromKey.slice(4))
-            prevKey = null
-        } else if (this.entryFromKey) {
-            for (const m of this.spell.modulesByVertex.get(this.entryFromKey) ?? []) {
-                if (m.triggerKind) blocked.add(m.id)
-            }
-        }
-        const seed: SparkRunner = {
-            activeFlood: null,
-            inSimTrigger: false,
-            mainVisited: new Set(),
-            blockedModIds: blocked,
-            simElements: [],
-            stack: [],
-            mem: new Map(),
-            pouch: createEmptyPouch(),
-            alive: true
-        }
-        this.sparks.push(seed)
-        if (this.isSubThread && !this.immediate && prevKey && this.spell.vertexCoords.has(prevKey)) {
-            seed.activeFlood = {
-                edges: [{ from: this.spell.vertexCoords.get(prevKey)!, to: this.spell.vertexCoords.get(this.entryKey)!, startTime: 0, endTime: 1 }],
-                elapsed: 0,
-                duration: 1,
-                onDone: { kind: 'wireArrive', vk: this.entryKey, prevKey }
-            }
-        } else {
-            this.arriveAtVertex(seed, this.entryKey, prevKey, null, state, emit, onPulse)
-        }
-        this.pruneSparks()
+        this.arriveAtVertex(this.spell.startKey, null, null, bridge, onPulse)
+        if (!this.activeFlood && !this.pendingEntry) this.active = false
     }
-    step(dt: number, state: ArenaState, emit: (ev: SpellCastEvent) => void, onPulse?: (id: string, pt: HexPoint) => void): void {
+    step(dt: number, bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
         if (!this.active) return
+        this.mana = Math.min(this.maxMana, this.mana + this.manaRegen * dt)
         if (!this.initialized) {
-            this.init(state, emit, onPulse)
+            this.init(bridge, onPulse)
             if (!this.active) return
         }
-        const advance = dt * this.edgesPerSec
-        const snapshot = [...this.sparks]
-        for (const sp of snapshot) {
-            if (!sp.alive) continue
-            let rem = advance
-            let guard = 0
-            while (sp.alive && sp.activeFlood && rem > 0 && guard < 16) {
-                guard++
-                const need = sp.activeFlood.duration - sp.activeFlood.elapsed
-                if (rem >= need) {
-                    rem -= need
-                    const done = sp.activeFlood.onDone
-                    sp.activeFlood = null
-                    this.handleDone(sp, done, state, emit, onPulse)
-                } else {
-                    sp.activeFlood.elapsed += rem
-                    rem = 0
-                }
+        if (this.pendingEntry) {
+            if (this.mana < this.pendingEntry.manaNeed) return
+            const pend = this.pendingEntry
+            this.pendingEntry = null
+            const mod = this.spell.moduleMap.get(pend.modId)
+            if (!mod) {
+                this.active = false
+                return
+            }
+            this.mana = Math.max(0, this.mana - pend.manaNeed)
+            this.beginModuleFlood(mod, pend.vk, pend.prevKey, bridge, onPulse)
+        }
+        let rem = dt * this.edgesPerSec
+        let guard = 0
+        while (this.active && this.activeFlood && !this.pendingEntry && rem > 0 && guard < 16) {
+            guard++
+            const need = this.activeFlood.duration - this.activeFlood.elapsed
+            if (rem >= need) {
+                rem -= need
+                const done = this.activeFlood.onDone
+                this.activeFlood = null
+                this.handleDone(done, bridge, onPulse)
+            } else {
+                this.activeFlood.elapsed += rem
+                rem = 0
             }
         }
-        this.pruneSparks()
+        if (!this.activeFlood && !this.pendingEntry) this.active = false
     }
-    stepOnce(state: ArenaState, emit: (ev: SpellCastEvent) => void, onPulse?: (id: string, pt: HexPoint) => void): void {
+    stepOnce(bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
         if (!this.active) return
+        this.mana = this.maxMana
         if (!this.initialized) {
-            this.init(state, emit, onPulse)
+            this.init(bridge, onPulse)
             return
         }
-        const snapshot = [...this.sparks]
-        for (const sp of snapshot) {
-            if (!sp.alive || !sp.activeFlood) continue
-            const done = sp.activeFlood.onDone
-            sp.activeFlood = null
-            this.handleDone(sp, done, state, emit, onPulse)
+        if (this.pendingEntry) {
+            const pend = this.pendingEntry
+            this.pendingEntry = null
+            const mod = this.spell.moduleMap.get(pend.modId)
+            if (!mod) {
+                this.active = false
+                return
+            }
+            this.beginModuleFlood(mod, pend.vk, pend.prevKey, bridge, onPulse)
+            return
         }
-        this.pruneSparks()
+        if (!this.activeFlood) {
+            this.active = false
+            return
+        }
+        const done = this.activeFlood.onDone
+        this.activeFlood = null
+        this.handleDone(done, bridge, onPulse)
+        if (!this.activeFlood && !this.pendingEntry) this.active = false
     }
-    private handleDone(sp: SparkRunner, done: FloodDone, state: ArenaState, emit: (ev: SpellCastEvent) => void, onPulse?: (id: string, pt: HexPoint) => void): void {
+    private handleDone(done: FloodDone, bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
         if (done.kind === 'wireArrive') {
-            this.arriveAtVertex(sp, done.vk, done.prevKey, null, state, emit, onPulse)
+            this.arriveAtVertex(done.vk, done.prevKey, null, bridge, onPulse)
             return
         }
         const mod = this.spell.moduleMap.get(done.modId)
         if (!mod) {
-            sp.alive = false
-            return
-        }
-        if (!mod.form && !mod.triggerKind && !mod.isGate && !mod.isDiode) {
-            this.executeNonFormModule(sp, mod, state, onPulse)
-        }
-        if (done.exits.length === 0) {
-            sp.alive = false
-            return
-        }
-        const spawnForExit = (runner: SparkRunner, ex: ModuleExit): void => {
-            if (done.enterSimTrigger) {
-                runner.inSimTrigger = true
-                runner.blockedModIds.add(mod.id)
-            }
-            if (ex.kind === 'wire') {
-                runner.activeFlood = {
-                    edges: [{
-                        from: this.spell.vertexCoords.get(ex.fromKey)!,
-                        to: this.spell.vertexCoords.get(ex.toKey)!,
-                        startTime: 0,
-                        endTime: 1
-                    }],
-                    elapsed: 0,
-                    duration: 1,
-                    onDone: { kind: 'wireArrive', vk: ex.toKey, prevKey: ex.fromKey }
-                }
-            } else {
-                this.arriveAtVertex(runner, ex.fromKey, done.entryKey, mod.id, state, emit, onPulse)
-            }
-        }
-        spawnForExit(sp, done.exits[0])
-        for (let i = 1; i < done.exits.length; i++) {
-            if (this.sparks.length >= MAX_SPARKS_PER_THREAD) break
-            const clone: SparkRunner = {
-                activeFlood: null,
-                inSimTrigger: sp.inSimTrigger,
-                mainVisited: new Set(sp.mainVisited),
-                blockedModIds: new Set(sp.blockedModIds),
-                simElements: [...sp.simElements],
-                stack: [...sp.stack],
-                mem: new Map(sp.mem),
-                pouch: clonePouch(sp.pouch),
-                alive: true
-            }
-            this.sparks.push(clone)
-            spawnForExit(clone, done.exits[i])
-        }
-    }
-    private pruneSparks(): void {
-        const aliveList: SparkRunner[] = []
-        for (const sp of this.sparks) {
-            if (!sp.alive || !sp.activeFlood) {
-                sp.alive = false
-                continue
-            }
-            let merged = false
-            const d1 = sp.activeFlood.onDone
-            for (const other of aliveList) {
-                const d2 = other.activeFlood!.onDone
-                if (d1.kind === d2.kind && Math.abs(sp.activeFlood.elapsed - other.activeFlood!.elapsed) < 0.25) {
-                    if (d1.kind === 'wireArrive' && d2.kind === 'wireArrive' && d1.vk === d2.vk && d1.prevKey === d2.prevKey) {
-                        merged = true
-                        break
-                    }
-                    if (d1.kind === 'modDone' && d2.kind === 'modDone' && d1.modId === d2.modId && d1.entryKey === d2.entryKey) {
-                        merged = true
-                        break
-                    }
-                }
-            }
-            if (!merged && aliveList.length < MAX_SPARKS_PER_THREAD) {
-                aliveList.push(sp)
-            }
-        }
-        this.sparks = aliveList
-        if (this.sparks.length > 0) {
-            this.lastStack = [...this.sparks[0].stack]
-            this.lastPouch = clonePouch(this.sparks[0].pouch)
-        } else {
             this.active = false
-        }
-    }
-    private executeNonFormModule(sp: SparkRunner, mod: CompiledModule, state: ArenaState, onPulse?: (id: string, pt: HexPoint) => void): void {
-        const g = mod.glyph
-        const def = GLYPH_MAP[g]
-        if (onPulse) onPulse(mod.id, mod.edges[0][0])
-        if (def.element) {
-            if (sp.pouch.elements.length < 4) sp.pouch.elements.push(def.element)
             return
         }
-        if (g === 'MOD_SPLIT') {
-            const count = sp.stack.length > 0 ? Math.round(sp.stack.pop()!) : 3
-            sp.pouch.split = Math.max(1, Math.min(9, count))
-        } else if (g === 'MOD_PIERCE') {
-            const count = sp.stack.length > 0 ? Math.round(sp.stack.pop()!) : 2
-            sp.pouch.pierce = Math.max(0, Math.min(8, count))
-        } else if (g === 'MOD_HOMING') {
-            sp.pouch.homing = true
-        } else if (g === 'MOD_AMP') {
-            const mult = sp.stack.length > 0 ? sp.stack.pop()! : 2
-            sp.pouch.amp = Math.max(0.5, Math.min(5, sp.pouch.amp * Math.max(0.5, mult)))
-        } else if (g === 'SEN_ANGLE') {
-            this.pushVal(sp, state.nearestEnemyAngle)
-        } else if (g === 'SEN_DIST') {
-            this.pushVal(sp, state.nearestEnemyDist)
-        } else if (g === 'SEN_SELF') {
-            this.pushVal(sp, state.hp)
-        } else if (g === 'SEN_COUNT') {
-            this.pushVal(sp, state.nearbyEnemyCount)
-        } else if (g === 'OP_PUSH') {
-            this.pushVal(sp, 1)
-        } else if (g === 'OP_DUP') {
-            if (sp.stack.length >= 1) this.pushVal(sp, sp.stack[sp.stack.length - 1])
-        } else if (g === 'OP_SWAP') {
-            if (sp.stack.length >= 2) {
-                const b = sp.stack.pop()!
-                const a = sp.stack.pop()!
-                this.pushVal(sp, b)
-                this.pushVal(sp, a)
-            }
-        } else if (g === 'OP_ADD') {
-            if (sp.stack.length >= 2) {
-                const b = sp.stack.pop()!
-                const a = sp.stack.pop()!
-                this.pushVal(sp, a + b)
-            }
-        } else if (g === 'OP_SUB') {
-            if (sp.stack.length >= 2) {
-                const b = sp.stack.pop()!
-                const a = sp.stack.pop()!
-                this.pushVal(sp, a - b)
-            } else if (sp.stack.length === 1) {
-                this.pushVal(sp, -sp.stack.pop()!)
-            }
-        } else if (g === 'OP_MUL') {
-            if (sp.stack.length >= 2) {
-                const b = sp.stack.pop()!
-                const a = sp.stack.pop()!
-                this.pushVal(sp, a * b)
-            }
-        } else if (g === 'OP_POP') {
-            if (sp.stack.length >= 1) sp.stack.pop()
-        } else if (g === 'OP_MEM') {
-            if (sp.stack.length >= 1) {
-                const addr = Math.trunc(sp.stack.pop()!)
-                if (addr >= 0) {
-                    this.pushVal(sp, sp.mem.get(addr) ?? 0)
-                } else if (sp.stack.length >= 1) {
-                    sp.mem.set(-addr, sp.stack.pop()!)
-                }
-            }
+        if (!mod.isGate && !mod.isDiode) {
+            this.executeModule(mod, bridge, onPulse)
         }
-    }
-    private pushVal(sp: SparkRunner, val: number): void {
-        sp.stack.push(val)
-        if (sp.stack.length > 256) sp.stack.shift()
-    }
-    private collectAttachedPayloads(formMod: CompiledModule, prevKey: string | null, blocked: Set<string>): PayloadSpec[] {
-        const out: PayloadSpec[] = []
-        const seen = new Set<string>()
-        const scanTrigger = (trigMod: CompiledModule, trigEntry: string, trigPrev: string | null): void => {
-            if (!trigMod.triggerKind || blocked.has(trigMod.id)) return
-            const localBlock = new Set(blocked)
-            localBlock.add(formMod.id)
-            const exits = collectModuleExits(this.spell, trigMod, trigEntry, trigPrev, localBlock)
-            for (const ex of exits.payload) {
-                const immediate = ex.kind === 'touch'
-                const entryKey = immediate ? ex.fromKey : ex.toKey
-                const fromKey = immediate ? `MOD:${trigMod.id}` : ex.fromKey
-                const pk = `${trigMod.triggerKind}|${entryKey}|${fromKey}`
-                if (seen.has(pk)) continue
-                seen.add(pk)
-                out.push({ kind: trigMod.triggerKind, entryKey, fromKey, immediate })
-            }
+        if (!done.nextExit) {
+            this.active = false
+            return
         }
-        for (const vk of formMod.vertexKeys) {
-            for (const other of this.spell.modulesByVertex.get(vk) ?? []) {
-                if (other.id !== formMod.id && other.triggerKind) {
-                    scanTrigger(other, vk, null)
-                }
-            }
-            for (const firstNbr of this.spell.wireAdj.get(vk) ?? []) {
-                if (firstNbr === prevKey || formMod.vertexKeys.has(firstNbr)) continue
-                let cur = firstNbr
-                let prev = vk
-                for (let step = 0; step < 6; step++) {
-                    const mods = (this.spell.modulesByVertex.get(cur) ?? []).filter((m) => m.id !== formMod.id && !blocked.has(m.id))
-                    if (mods.length > 0) {
-                        for (const m of mods) {
-                            if (m.triggerKind) scanTrigger(m, cur, prev)
-                        }
-                        break
-                    }
-                    const nexts = (this.spell.wireAdj.get(cur) ?? []).filter((n) => n !== prev)
-                    if (nexts.length !== 1) break
-                    prev = cur
-                    cur = nexts[0]
-                }
-            }
-        }
-        return out
-    }
-    private arriveAtVertex(
-        sp: SparkRunner,
-        vk: string,
-        prevKey: string | null,
-        fromModId: string | null,
-        state: ArenaState,
-        emit: (ev: SpellCastEvent) => void,
-        onPulse?: (id: string, pt: HexPoint) => void
-    ): void {
-        if (sp.inSimTrigger) {
-            if (sp.mainVisited.has(vk)) {
-                sp.alive = false
-                return
+        const ex = done.nextExit
+        if (ex.kind === 'wire') {
+            this.activeFlood = {
+                edges: [{
+                    from: this.spell.vertexCoords.get(ex.fromKey)!,
+                    to: this.spell.vertexCoords.get(ex.toKey)!,
+                    startTime: 0,
+                    endTime: 1
+                }],
+                elapsed: 0,
+                duration: 1,
+                onDone: { kind: 'wireArrive', vk: ex.toKey, prevKey: ex.fromKey }
             }
         } else {
-            sp.mainVisited.add(vk)
+            this.arriveAtVertex(ex.fromKey, done.entryKey, mod.id, bridge, onPulse)
         }
-        const modsHere = (this.spell.modulesByVertex.get(vk) ?? []).filter((m) => m.id !== fromModId && !sp.blockedModIds.has(m.id) && !(m.isDiode && vk !== m.diodeInKey))
+    }
+    private arriveAtVertex(vk: string, prevKey: string | null, fromModId: string | null, bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
+        const modsHere = (this.spell.modulesByVertex.get(vk) ?? []).filter((m) => m.id !== fromModId && !(m.isDiode && vk !== m.diodeInKey))
         if (modsHere.length > 0) {
-            const formsHere = modsHere.filter((m) => m.form !== null)
-            if (formsHere.length > 0) {
-                this.enterForms(sp, vk, prevKey, formsHere, state, emit, onPulse)
+            const mod = modsHere[0]
+            const cost = Math.min(this.maxMana, GLYPH_MAP[mod.glyph].manaCost * mod.size)
+            if (cost > 0 && this.mana < cost) {
+                this.pendingEntry = { modId: mod.id, vk, prevKey, manaNeed: cost }
                 return
             }
-            this.enterNonForm(sp, vk, prevKey, modsHere[0], onPulse)
+            this.mana = Math.max(0, this.mana - cost)
+            this.beginModuleFlood(mod, vk, prevKey, bridge, onPulse)
             return
         }
-        const rawNbrs = (this.spell.wireAdj.get(vk) ?? []).filter((n) => n !== prevKey && !(this.spell.modulesByVertex.get(n) ?? []).some((m) => sp.blockedModIds.has(m.id)))
+        const rawNbrs = (this.spell.wireAdj.get(vk) ?? []).filter((n) => n !== prevKey)
         if (rawNbrs.length === 0) {
-            sp.alive = false
+            this.active = false
             return
         }
         const uc = hexToCartesian(this.spell.vertexCoords.get(vk)![0], this.spell.vertexCoords.get(vk)![1])
@@ -1234,155 +1082,134 @@ export class SpellThread {
             return ax - ay
         })
         const fromPt = this.spell.vertexCoords.get(vk)!
-        sp.activeFlood = {
+        this.activeFlood = {
             edges: [{ from: fromPt, to: this.spell.vertexCoords.get(ordered[0])!, startTime: 0, endTime: 1 }],
             elapsed: 0,
             duration: 1,
             onDone: { kind: 'wireArrive', vk: ordered[0], prevKey: vk }
         }
-        for (let i = 1; i < ordered.length; i++) {
-            if (this.sparks.length >= MAX_SPARKS_PER_THREAD) break
-            this.sparks.push({
-                activeFlood: {
-                    edges: [{ from: fromPt, to: this.spell.vertexCoords.get(ordered[i])!, startTime: 0, endTime: 1 }],
-                    elapsed: 0,
-                    duration: 1,
-                    onDone: { kind: 'wireArrive', vk: ordered[i], prevKey: vk }
-                },
-                inSimTrigger: sp.inSimTrigger,
-                mainVisited: new Set(sp.mainVisited),
-                blockedModIds: new Set(sp.blockedModIds),
-                simElements: [...sp.simElements],
-                stack: [...sp.stack],
-                mem: new Map(sp.mem),
-                pouch: clonePouch(sp.pouch),
-                alive: true
-            })
-        }
     }
-    private enterNonForm(sp: SparkRunner, vk: string, prevKey: string | null, mod: CompiledModule, onPulse?: (id: string, pt: HexPoint) => void): void {
+    private beginModuleFlood(mod: CompiledModule, vk: string, prevKey: string | null, _bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
         if (mod.isDiode) {
             if (vk !== mod.diodeInKey || !mod.diodeOutKey) {
-                sp.alive = false
+                this.active = false
                 return
             }
+            this.executedGlyphs.add(mod.glyph)
             if (onPulse) onPulse(mod.id, this.spell.vertexCoords.get(vk)!)
         }
-        const exitsInfo = collectModuleExits(this.spell, mod, vk, prevKey, sp.blockedModIds)
-        let chosenExits: ModuleExit[] = exitsInfo.main
-        let enterSimTrigger = false
-        if (mod.isGate && exitsInfo.main.length >= 2) {
-            const cond = sp.stack.length > 0 ? sp.stack.pop()! : 0
-            chosenExits = [cond > 0 ? exitsInfo.main[0] : exitsInfo.main[1]]
+        const exits = collectModuleExits(this.spell, mod, vk, prevKey)
+        let nextExit: ModuleExit | null = exits[0] ?? null
+        if (mod.isGate) {
+            this.executedGlyphs.add(mod.glyph)
+            const cond = this.stack.length > 0 ? this.stack.pop()! : 0
+            nextExit = cond > 0 ? (exits[0] ?? null) : (exits[1] ?? null)
             if (onPulse) onPulse(mod.id, this.spell.vertexCoords.get(vk)!)
-        } else if (mod.triggerKind) {
-            if (onPulse) onPulse(mod.id, this.spell.vertexCoords.get(vk)!)
-            if (exitsInfo.main.length > 0) {
-                chosenExits = exitsInfo.main
-            } else if (this.simulateTriggers && exitsInfo.payload.length > 0 && !sp.inSimTrigger) {
-                chosenExits = [exitsInfo.payload[0]]
-                enterSimTrigger = true
-            } else {
-                chosenExits = []
-            }
         }
         const targetExitKey = mod.isDiode && mod.diodeOutKey
             ? mod.diodeOutKey
-            : (chosenExits.length > 0 ? chosenExits[0].fromKey : (exitsInfo.payload[0]?.fromKey ?? findFarthestVertex(mod, vk, this.spell.vertexCoords)))
+            : (nextExit ? nextExit.fromKey : findFarthestVertex(mod, vk, this.spell.vertexCoords))
         const sched = buildFloodSchedule(mod, vk, targetExitKey, this.spell.vertexCoords)
-        sp.activeFlood = {
+        this.activeFlood = {
             edges: sched.edges,
             elapsed: 0,
             duration: sched.duration,
-            onDone: { kind: 'modDone', modId: mod.id, entryKey: vk, prevKey, exits: chosenExits, enterSimTrigger }
+            onDone: { kind: 'modDone', modId: mod.id, entryKey: vk, prevKey, nextExit }
         }
     }
-    private enterForms(
-        sp: SparkRunner,
-        vk: string,
-        prevKey: string | null,
-        forms: CompiledModule[],
-        state: ArenaState,
-        emit: (ev: SpellCastEvent) => void,
-        onPulse?: (id: string, pt: HexPoint) => void
-    ): void {
-        const vPt = this.spell.vertexCoords.get(vk)!
-        const vCart = hexToCartesian(vPt[0], vPt[1])
-        let usedElements: ElementType[] = []
-        if (sp.pouch.elements.length > 0) {
-            usedElements = [...sp.pouch.elements]
-        } else if (this.isSubThread && this.inheritedElements.length > 0) {
-            usedElements = [...this.inheritedElements]
-        } else if (sp.inSimTrigger && sp.simElements.length > 0) {
-            usedElements = [...sp.simElements]
-        }
-        if (!sp.inSimTrigger && usedElements.length > 0) {
-            sp.simElements = [...usedElements]
-        }
-        const fused = resolveFusion(usedElements)
-        const dirAngles = forms.map((fm) => Math.atan2(fm.centroid.y - vCart.y, fm.centroid.x - vCart.x))
-        let meanX = 0
-        let meanY = 0
-        for (const a of dirAngles) {
-            meanX += Math.cos(a)
-            meanY += Math.sin(a)
-        }
-        const fallbackAngle = Math.hypot(meanX, meanY) > 0.05 ? Math.atan2(meanY, meanX) : 0
-        let inAngle = fallbackAngle
-        if (prevKey && this.spell.vertexCoords.has(prevKey)) {
-            const pPt = this.spell.vertexCoords.get(prevKey)!
-            const pCart = hexToCartesian(pPt[0], pPt[1])
-            inAngle = Math.atan2(vCart.y - pCart.y, vCart.x - pCart.x)
-        }
-        const meanAngle = Math.hypot(meanX, meanY) > 0.05 ? Math.atan2(meanY, meanX) : inAngle
-        const hasStackAngle = sp.stack.length > 0
-        const stackAngle = hasStackAngle ? sp.stack.pop()! : 0
-        let primaryForm = forms[0]
-        for (let i = 0; i < forms.length; i++) {
-            const fm = forms[i]
-            if (fm.edges.length > primaryForm.edges.length) primaryForm = fm
-            if (onPulse) onPulse(fm.id, vPt)
-            const baseAngle = hasStackAngle ? stackAngle : (fm.form === 'dash' ? state.moveAngle : state.aimAngle)
-            let offset = 0
-            if (forms.length > 1) {
-                offset = angleDiff(dirAngles[i], meanAngle)
-            } else {
-                const dev = angleDiff(dirAngles[i], inAngle)
-                if (Math.abs(dev) > 1.95) offset = Math.PI
+    private executeModule(mod: CompiledModule, bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
+        const g = mod.glyph
+        this.executedGlyphs.add(g)
+        if (onPulse) onPulse(mod.id, mod.edges[0][0])
+        if (g === 'ENT_CORE') {
+            this.focusId = bridge.spawnCore(this.focusId, mod.size)
+        } else if (g === 'ENT_RELEASE') {
+            this.focusId = bridge.releaseFocus(this.focusId, mod.size)
+        } else if (g === 'ENT_FOCUS') {
+            const sel = this.stack.length > 0 ? this.stack.pop()! : 1
+            this.focusId = bridge.selectFocus(this.focusId, sel)
+        } else if (g === 'ENT_HOME') {
+            this.focusId = 0
+        } else if (g === 'PHY_FORCE') {
+            const hasAngle = this.stack.length > 0
+            const angle = hasAngle ? this.stack.pop()! : 0
+            bridge.applyForce(this.focusId, angle, 15 * mod.size, hasAngle)
+        } else if (g === 'PHY_HEAT') {
+            const val = this.stack.length > 0 ? this.stack.pop()! : 1
+            bridge.applyHeat(this.focusId, val * 45)
+        } else if (g === 'PHY_CHARGE') {
+            const val = this.stack.length > 0 ? this.stack.pop()! : 1
+            bridge.applyCharge(this.focusId, val * 55)
+        } else if (g === 'PHY_SOLID') {
+            const val = this.stack.length > 0 ? this.stack.pop()! : 1
+            bridge.applyDensity(this.focusId, val * 0.8)
+        } else if (g === 'SEN_ANGLE') {
+            this.pushVal(bridge.getFocus(this.focusId).nearestEnemyAngle)
+        } else if (g === 'SEN_DIST') {
+            this.pushVal(bridge.getFocus(this.focusId).nearestEnemyDist)
+        } else if (g === 'SEN_LIFE') {
+            this.pushVal(bridge.getFocus(this.focusId).vitality)
+        } else if (g === 'SEN_TOUCH') {
+            this.pushVal(bridge.consumeContacts(this.focusId))
+        } else if (g === 'SEN_COUNT') {
+            this.pushVal(bridge.getFocus(this.focusId).nearbyEnemyCount)
+        } else if (g === 'OP_PUSH') {
+            this.pushVal(1)
+        } else if (g === 'OP_DUP') {
+            if (this.stack.length >= 1) this.pushVal(this.stack[this.stack.length - 1])
+        } else if (g === 'OP_SWAP') {
+            if (this.stack.length >= 2) {
+                const b = this.stack.pop()!
+                const a = this.stack.pop()!
+                this.pushVal(b)
+                this.pushVal(a)
             }
-            const payloads = this.collectAttachedPayloads(fm, prevKey, sp.blockedModIds)
-            const sizePower = 1 + (fm.size - 1) * 0.65
-            const sizeArea = 1 + (fm.size - 1) * 0.45
-            const ev: SpellCastEvent = {
-                form: fm.form as FormType,
-                size: fm.size,
-                elements: usedElements,
-                fusion: fused.fusion,
-                angle: baseAngle + offset,
-                split: sp.pouch.split,
-                pierce: sp.pouch.pierce + (fm.form === 'bolt' && fm.size >= 2 ? fm.size - 1 : 0),
-                homing: sp.pouch.homing,
-                power: Number((sp.pouch.amp * fused.powerMult * sizePower).toFixed(2)),
-                area: Number((fused.areaMult * sizeArea).toFixed(2)),
-                payloads
+        } else if (g === 'OP_ADD') {
+            if (this.stack.length >= 2) {
+                const b = this.stack.pop()!
+                const a = this.stack.pop()!
+                this.pushVal(a + b)
             }
-            this.lastCast = ev
-            this.pulseCount++
-            emit(ev)
+        } else if (g === 'OP_SUB') {
+            if (this.stack.length >= 2) {
+                const b = this.stack.pop()!
+                const a = this.stack.pop()!
+                this.pushVal(a - b)
+            } else if (this.stack.length === 1) {
+                this.pushVal(-this.stack.pop()!)
+            }
+        } else if (g === 'OP_MUL') {
+            if (this.stack.length >= 2) {
+                const b = this.stack.pop()!
+                const a = this.stack.pop()!
+                this.pushVal(a * b)
+            }
+        } else if (g === 'OP_POP') {
+            if (this.stack.length >= 1) this.stack.pop()
+        } else if (g === 'OP_MEM') {
+            if (this.stack.length >= 1) {
+                const addr = Math.trunc(this.stack.pop()!)
+                if (addr >= 0) {
+                    this.pushVal(this.mem.get(addr) ?? 0)
+                } else if (this.stack.length >= 1) {
+                    this.mem.set(-addr, this.stack.pop()!)
+                }
+            }
         }
-        sp.pouch = createEmptyPouch()
-        if (this.maxPulses > 0 && this.pulseCount >= this.maxPulses) {
-            sp.alive = false
-            return
+        if (mod.isEntity || mod.isPhysics) {
+            const snap = bridge.getFocus(this.focusId)
+            this.lastAction = {
+                glyph: g,
+                focusKind: snap.kind,
+                heat: Math.round(snap.heat),
+                charge: Math.round(snap.charge),
+                density: Number(snap.density.toFixed(1)),
+                size: mod.size
+            }
         }
-        const exitsInfo = collectModuleExits(this.spell, primaryForm, vk, prevKey, sp.blockedModIds)
-        const targetExitKey = exitsInfo.main.length > 0 ? exitsInfo.main[0].fromKey : findFarthestVertex(primaryForm, vk, this.spell.vertexCoords)
-        const sched = buildFloodSchedule(primaryForm, vk, targetExitKey, this.spell.vertexCoords)
-        sp.activeFlood = {
-            edges: sched.edges,
-            elapsed: 0,
-            duration: sched.duration,
-            onDone: { kind: 'modDone', modId: primaryForm.id, entryKey: vk, prevKey, exits: exitsInfo.main, enterSimTrigger: false }
-        }
+    }
+    private pushVal(val: number): void {
+        this.stack.push(val)
+        if (this.stack.length > 256) this.stack.shift()
     }
 }

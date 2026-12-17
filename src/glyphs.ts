@@ -1,15 +1,12 @@
-import type { ElementType, FormType, FusionType, GlyphCategory, GlyphId, HexEdge, HexPoint, TriggerKind } from './types'
+import type { FusionType, GlyphCategory, GlyphId, HexEdge, HexPoint } from './types'
 export const HEX_DIRS: readonly HexPoint[] = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]]
 export interface GlyphDef {
     id: GlyphId
     category: GlyphCategory
-    isForm: boolean
     isHollowForm: boolean
     ink: number
+    manaCost: number
     previewEdges: HexEdge[]
-    element?: ElementType
-    form?: FormType
-    triggerKind?: TriggerKind
     isGate?: boolean
     isDiode?: boolean
     diodeIn?: HexPoint
@@ -80,48 +77,35 @@ const TRAP_OUTER = loopEdges([[0, 0], [1, 0], [2, 0], [2, -1], [1, -1]])
 const PARA_OUTER = loopEdges([[0, 0], [1, 0], [2, 0], [3, -1], [2, -1], [1, -1]])
 const HEX_OUTER = loopEdges([[0, 0], [0, 1], [1, 1], [2, 0], [2, -1], [1, -1]])
 const CHEV_OUTER = loopEdges([[0, 0], [1, -1], [2, -1], [2, 0], [1, 0], [0, 1]])
-const BIG_TRI_OUTER = loopEdges([[0, 0], [1, 0], [2, 0], [2, -1], [2, -2], [1, -1]])
 const DIODE_OUTER = loopEdges([[0, 0], [-1, 1], [0, 1], [1, 1], [2, 0], [2, -1], [1, -1], [0, -1]])
 const HEX_RING_VERTS: HexPoint[] = [[2, 0], [1, 1], [0, 1], [0, 0], [1, -1], [2, -1]]
 function spokedHex(spokes: number[]): HexEdge[] {
     return withChords(HEX_OUTER, spokes.map((i) => [[1, 0], HEX_RING_VERTS[i]] as HexEdge))
 }
 export const GLYPH_LIST: readonly GlyphDef[] = [
-    { id: 'EL_FIRE', category: 'element', isForm: false, isHollowForm: false, ink: 8, element: 'fire', previewEdges: withChords(loopEdges([[0, 0], [0, 1], [1, 0], [1, -1]]), [[[0, 0], [1, 0]]]) },
-    { id: 'EL_ICE', category: 'element', isForm: false, isHollowForm: false, ink: 8, element: 'ice', previewEdges: spokedHex([0, 2, 4]) },
-    { id: 'EL_LIGHTNING', category: 'element', isForm: false, isHollowForm: false, ink: 10, element: 'lightning', previewEdges: withChords(PARA_OUTER, [[[1, 0], [1, -1]], [[1, 0], [2, -1]], [[2, 0], [2, -1]]]) },
-    { id: 'EL_WATER', category: 'element', isForm: false, isHollowForm: false, ink: 9, element: 'water', previewEdges: withChords(CHEV_OUTER, [[[1, 0], [1, -1]]]) },
-    { id: 'EL_WIND', category: 'element', isForm: false, isHollowForm: false, ink: 9, element: 'wind', previewEdges: withChords(PARA_OUTER, [[[1, -1], [2, -2]], [[2, -1], [2, -2]]]) },
-    { id: 'EL_EARTH', category: 'element', isForm: false, isHollowForm: false, ink: 9, element: 'earth', previewEdges: withChords(TRAP_OUTER, [[[1, 0], [1, -1]], [[1, 0], [2, -1]]]) },
-    { id: 'EL_ARCANE', category: 'element', isForm: false, isHollowForm: false, ink: 12, element: 'arcane', previewEdges: withChords(BIG_TRI_OUTER, [[[1, 0], [1, -1]], [[1, -1], [2, -1]], [[2, -1], [1, 0]]]) },
-    { id: 'FORM_BOLT', category: 'form', isForm: true, isHollowForm: true, ink: 10, form: 'bolt', previewEdges: TRI_OUTER },
-    { id: 'FORM_SHIELD', category: 'form', isForm: true, isHollowForm: true, ink: 12, form: 'shield', previewEdges: DIA_OUTER },
-    { id: 'FORM_TRAP', category: 'form', isForm: true, isHollowForm: true, ink: 13, form: 'trap', previewEdges: TRAP_OUTER },
-    { id: 'FORM_BEAM', category: 'form', isForm: true, isHollowForm: true, ink: 14, form: 'beam', previewEdges: PARA_OUTER },
-    { id: 'FORM_NOVA', category: 'form', isForm: true, isHollowForm: true, ink: 16, form: 'nova', previewEdges: HEX_OUTER },
-    { id: 'FORM_DASH', category: 'form', isForm: true, isHollowForm: true, ink: 14, form: 'dash', previewEdges: CHEV_OUTER },
-    { id: 'FORM_CHAIN', category: 'form', isForm: true, isHollowForm: false, ink: 14, form: 'chain', previewEdges: withChords(HEX_OUTER, [[[-1, 1], [0, 0]], [[-1, 1], [0, 1]], [[3, -1], [2, 0]], [[3, -1], [2, -1]]]) },
-    { id: 'MOD_SPLIT', category: 'modifier', isForm: false, isHollowForm: false, ink: 9, previewEdges: withChords(BIG_TRI_OUTER, [[[1, 0], [1, -1]], [[1, 0], [2, -1]]]) },
-    { id: 'MOD_PIERCE', category: 'modifier', isForm: false, isHollowForm: false, ink: 8, previewEdges: withChords(BIG_TRI_OUTER, [[[1, 0], [1, -1]]]) },
-    { id: 'MOD_HOMING', category: 'modifier', isForm: false, isHollowForm: false, ink: 9, previewEdges: spokedHex([0, 3]) },
-    { id: 'MOD_AMP', category: 'modifier', isForm: false, isHollowForm: false, ink: 10, previewEdges: spokedHex([0, 5]) },
-    { id: 'TRG_HIT', category: 'trigger', isForm: false, isHollowForm: false, ink: 11, triggerKind: 'hit', previewEdges: withChords(PARA_OUTER, [[[1, 0], [1, -1]]]) },
-    { id: 'TRG_RIDE', category: 'trigger', isForm: false, isHollowForm: false, ink: 12, triggerKind: 'ride', previewEdges: withChords(PARA_OUTER, [[[1, 0], [2, -1]]]) },
-    { id: 'TRG_EXPIRE', category: 'trigger', isForm: false, isHollowForm: false, ink: 11, triggerKind: 'expire', previewEdges: withChords(PARA_OUTER, [[[1, 0], [1, -1]], [[2, 0], [2, -1]]]) },
-    { id: 'SEN_ANGLE', category: 'sensor', isForm: false, isHollowForm: false, ink: 7, previewEdges: withChords(HEX_OUTER, [[[2, 0], [3, -1]], [[2, -1], [3, -1]]]) },
-    { id: 'SEN_DIST', category: 'sensor', isForm: false, isHollowForm: false, ink: 7, previewEdges: withChords(PARA_OUTER, [[[2, 0], [3, 0]], [[3, -1], [3, 0]]]) },
-    { id: 'SEN_SELF', category: 'sensor', isForm: false, isHollowForm: false, ink: 7, previewEdges: spokedHex([0, 1, 3, 4]) },
-    { id: 'SEN_COUNT', category: 'sensor', isForm: false, isHollowForm: false, ink: 7, previewEdges: spokedHex([0, 2]) },
-    { id: 'OP_DIODE', category: 'logic', isForm: false, isHollowForm: false, ink: 5, isDiode: true, diodeIn: [0, 0], diodeOut: [2, 0], previewEdges: DIODE_OUTER },
-    { id: 'OP_GATE', category: 'logic', isForm: false, isHollowForm: false, ink: 6, isGate: true, previewEdges: withChords(TRAP_OUTER, [[[1, 0], [1, -1]]]) },
-    { id: 'OP_PUSH', category: 'logic', isForm: false, isHollowForm: false, ink: 4, previewEdges: withChords(PARA_OUTER, [[[2, -1], [3, -2]], [[3, -1], [3, -2]]]) },
-    { id: 'OP_DUP', category: 'logic', isForm: false, isHollowForm: false, ink: 4, previewEdges: withChords(CHEV_OUTER, [[[0, 0], [1, 0]], [[1, 0], [1, -1]]]) },
-    { id: 'OP_SWAP', category: 'logic', isForm: false, isHollowForm: false, ink: 4, previewEdges: withChords(CHEV_OUTER, [[[0, 0], [1, 0]], [[1, 0], [2, -1]]]) },
-    { id: 'OP_ADD', category: 'logic', isForm: false, isHollowForm: false, ink: 5, previewEdges: withChords(PARA_OUTER, [[[1, 0], [1, -1]], [[1, 0], [2, -1]]]) },
-    { id: 'OP_SUB', category: 'logic', isForm: false, isHollowForm: false, ink: 5, previewEdges: withChords(CHEV_OUTER, [[[0, 0], [1, 0]]]) },
-    { id: 'OP_MUL', category: 'logic', isForm: false, isHollowForm: false, ink: 6, previewEdges: withChords(CHEV_OUTER, [[[0, 0], [1, 0]], [[1, 0], [1, -1]], [[1, 0], [2, -1]]]) },
-    { id: 'OP_POP', category: 'logic', isForm: false, isHollowForm: false, ink: 5, previewEdges: spokedHex([0, 5, 4]) },
-    { id: 'OP_MEM', category: 'logic', isForm: false, isHollowForm: false, ink: 6, previewEdges: spokedHex([0, 5, 3]) }
+    { id: 'ENT_CORE', category: 'entity', isHollowForm: true, ink: 10, manaCost: 14, previewEdges: TRI_OUTER },
+    { id: 'ENT_RELEASE', category: 'entity', isHollowForm: true, ink: 14, manaCost: 16, previewEdges: HEX_OUTER },
+    { id: 'ENT_FOCUS', category: 'entity', isHollowForm: true, ink: 8, manaCost: 0, previewEdges: TRAP_OUTER },
+    { id: 'ENT_HOME', category: 'entity', isHollowForm: true, ink: 6, manaCost: 0, previewEdges: DIA_OUTER },
+    { id: 'PHY_FORCE', category: 'physics', isHollowForm: true, ink: 10, manaCost: 10, previewEdges: CHEV_OUTER },
+    { id: 'PHY_HEAT', category: 'physics', isHollowForm: false, ink: 8, manaCost: 10, previewEdges: withChords(loopEdges([[0, 0], [0, 1], [1, 0], [1, -1]]), [[[0, 0], [1, 0]]]) },
+    { id: 'PHY_CHARGE', category: 'physics', isHollowForm: false, ink: 10, manaCost: 12, previewEdges: withChords(PARA_OUTER, [[[1, 0], [1, -1]], [[1, 0], [2, -1]], [[2, 0], [2, -1]]]) },
+    { id: 'PHY_SOLID', category: 'physics', isHollowForm: false, ink: 9, manaCost: 10, previewEdges: withChords(TRAP_OUTER, [[[1, 0], [1, -1]], [[1, 0], [2, -1]]]) },
+    { id: 'SEN_ANGLE', category: 'sensor', isHollowForm: false, ink: 6, manaCost: 0, previewEdges: withChords(HEX_OUTER, [[[2, 0], [3, -1]], [[2, -1], [3, -1]]]) },
+    { id: 'SEN_DIST', category: 'sensor', isHollowForm: false, ink: 6, manaCost: 0, previewEdges: withChords(PARA_OUTER, [[[2, 0], [3, 0]], [[3, -1], [3, 0]]]) },
+    { id: 'SEN_LIFE', category: 'sensor', isHollowForm: false, ink: 6, manaCost: 0, previewEdges: spokedHex([0, 1, 3, 4]) },
+    { id: 'SEN_TOUCH', category: 'sensor', isHollowForm: false, ink: 7, manaCost: 0, previewEdges: withChords(PARA_OUTER, [[[1, 0], [1, -1]]]) },
+    { id: 'SEN_COUNT', category: 'sensor', isHollowForm: false, ink: 6, manaCost: 0, previewEdges: spokedHex([0, 2]) },
+    { id: 'OP_DIODE', category: 'logic', isHollowForm: false, ink: 5, manaCost: 0, isDiode: true, diodeIn: [0, 0], diodeOut: [2, 0], previewEdges: DIODE_OUTER },
+    { id: 'OP_GATE', category: 'logic', isHollowForm: false, ink: 6, manaCost: 0, isGate: true, previewEdges: withChords(TRAP_OUTER, [[[1, 0], [1, -1]]]) },
+    { id: 'OP_PUSH', category: 'logic', isHollowForm: false, ink: 4, manaCost: 0, previewEdges: withChords(PARA_OUTER, [[[2, -1], [3, -2]], [[3, -1], [3, -2]]]) },
+    { id: 'OP_DUP', category: 'logic', isHollowForm: false, ink: 4, manaCost: 0, previewEdges: withChords(CHEV_OUTER, [[[0, 0], [1, 0]], [[1, 0], [1, -1]]]) },
+    { id: 'OP_SWAP', category: 'logic', isHollowForm: false, ink: 4, manaCost: 0, previewEdges: withChords(CHEV_OUTER, [[[0, 0], [1, 0]], [[1, 0], [2, -1]]]) },
+    { id: 'OP_ADD', category: 'logic', isHollowForm: false, ink: 5, manaCost: 0, previewEdges: withChords(PARA_OUTER, [[[1, 0], [1, -1]], [[1, 0], [2, -1]]]) },
+    { id: 'OP_SUB', category: 'logic', isHollowForm: false, ink: 5, manaCost: 0, previewEdges: withChords(CHEV_OUTER, [[[0, 0], [1, 0]]]) },
+    { id: 'OP_MUL', category: 'logic', isHollowForm: false, ink: 6, manaCost: 0, previewEdges: withChords(CHEV_OUTER, [[[0, 0], [1, 0]], [[1, 0], [1, -1]], [[1, 0], [2, -1]]]) },
+    { id: 'OP_POP', category: 'logic', isHollowForm: false, ink: 4, manaCost: 0, previewEdges: spokedHex([0, 5, 4]) },
+    { id: 'OP_MEM', category: 'logic', isHollowForm: false, ink: 6, manaCost: 0, previewEdges: spokedHex([0, 5, 3]) }
 ]
 export const GLYPH_MAP: Record<GlyphId, GlyphDef> = Object.fromEntries(GLYPH_LIST.map((g) => [g.id, g])) as Record<GlyphId, GlyphDef>
 export interface OrientedTemplate {
@@ -174,32 +158,24 @@ export function transformPreviewEdges(def: GlyphDef, origin: HexPoint, rot = 0):
         return canonicalEdge([origin[0] + ta[0], origin[1] + ta[1]], [origin[0] + tb[0], origin[1] + tb[1]])
     })
 }
-export function resolveFusion(elements: ElementType[]): { fusion: FusionType; powerMult: number; areaMult: number } {
-    if (elements.length === 0) {
-        return { fusion: 'arcane', powerMult: 1, areaMult: 1 }
+export function resolveVisualTheme(heat: number, charge: number, density: number, speed: number): FusionType {
+    if (heat >= 35) {
+        if (density >= 1.35) return 'lava'
+        if (density >= 0.55) return 'steam'
+        return 'fire'
     }
-    const has = (el: ElementType): boolean => elements.includes(el)
-    const arcaneBoost = has('arcane') ? 1.35 : 1
-    const windBoost = has('wind') ? 1.4 : 1
-    if (has('fire') && has('water')) {
-        return { fusion: 'steam', powerMult: 1.25 * arcaneBoost, areaMult: 1.35 * windBoost }
+    if (heat <= -30) {
+        if (density >= 1.35) return 'shatter'
+        if (density >= 0.55) return 'frostbite'
+        return 'ice'
     }
-    if (has('water') && has('lightning')) {
-        return { fusion: 'electro', powerMult: 1.55 * arcaneBoost, areaMult: 1.2 * windBoost }
+    if (Math.abs(charge) >= 30) {
+        if (density >= 0.55 && density < 1.35) return 'electro'
+        if (speed >= 10) return 'storm'
+        return 'lightning'
     }
-    if (has('water') && has('ice')) {
-        return { fusion: 'frostbite', powerMult: 1.3 * arcaneBoost, areaMult: 1.15 * windBoost }
-    }
-    if (has('fire') && has('earth')) {
-        return { fusion: 'lava', powerMult: 1.5 * arcaneBoost, areaMult: 1.25 * windBoost }
-    }
-    if (has('fire') && has('ice')) {
-        return { fusion: 'shatter', powerMult: 1.2 * arcaneBoost, areaMult: 1.45 * windBoost }
-    }
-    if (has('wind') && elements.some((e) => e !== 'wind')) {
-        return { fusion: 'storm', powerMult: 1.2 * arcaneBoost, areaMult: 1.55 }
-    }
-    const primary = elements[elements.length - 1]
-    const stackBonus = 1 + (elements.length - 1) * 0.22
-    return { fusion: primary, powerMult: stackBonus * arcaneBoost, areaMult: windBoost }
+    if (density >= 1.35) return 'earth'
+    if (density >= 0.55) return 'water'
+    if (speed >= 10) return 'wind'
+    return 'arcane'
 }

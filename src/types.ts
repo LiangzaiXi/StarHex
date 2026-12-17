@@ -3,47 +3,34 @@ export type KeybindMap = Record<SlotKey, string>
 export type AppMode = 'prep' | 'combat'
 export type HexPoint = [number, number]
 export type HexEdge = [HexPoint, HexPoint]
-export type GlyphCategory = 'element' | 'form' | 'modifier' | 'trigger' | 'sensor' | 'logic'
-export type ElementType = 'fire' | 'ice' | 'lightning' | 'water' | 'wind' | 'earth' | 'arcane'
-export type FusionType = ElementType | 'steam' | 'electro' | 'frostbite' | 'lava' | 'shatter' | 'storm'
-export type FormType = 'bolt' | 'beam' | 'nova' | 'chain' | 'shield' | 'trap' | 'dash'
-export type TriggerKind = 'hit' | 'ride' | 'expire'
+export type GlyphCategory = 'entity' | 'physics' | 'sensor' | 'logic'
+export type FusionType = 'fire' | 'ice' | 'lightning' | 'water' | 'wind' | 'earth' | 'arcane' | 'steam' | 'electro' | 'frostbite' | 'lava' | 'shatter' | 'storm'
+export type FocusKind = 'wizard' | 'core' | 'enemy'
+export type TutorialStepId = 'step1' | 'step2' | 'step3' | 'step4' | 'step5'
 export type GlyphId =
-    | 'EL_FIRE'
-    | 'EL_ICE'
-    | 'EL_LIGHTNING'
-    | 'EL_WATER'
-    | 'EL_WIND'
-    | 'EL_EARTH'
-    | 'EL_ARCANE'
-    | 'FORM_BOLT'
-    | 'FORM_BEAM'
-    | 'FORM_NOVA'
-    | 'FORM_SHIELD'
-    | 'FORM_CHAIN'
-    | 'FORM_TRAP'
-    | 'FORM_DASH'
-    | 'MOD_SPLIT'
-    | 'MOD_PIERCE'
-    | 'MOD_HOMING'
-    | 'MOD_AMP'
-    | 'TRG_HIT'
-    | 'TRG_RIDE'
-    | 'TRG_EXPIRE'
+    | 'ENT_CORE'
+    | 'ENT_RELEASE'
+    | 'ENT_FOCUS'
+    | 'ENT_HOME'
+    | 'PHY_FORCE'
+    | 'PHY_HEAT'
+    | 'PHY_CHARGE'
+    | 'PHY_SOLID'
     | 'SEN_ANGLE'
     | 'SEN_DIST'
-    | 'SEN_SELF'
+    | 'SEN_LIFE'
+    | 'SEN_TOUCH'
     | 'SEN_COUNT'
+    | 'OP_DIODE'
+    | 'OP_GATE'
     | 'OP_PUSH'
+    | 'OP_DUP'
+    | 'OP_SWAP'
     | 'OP_ADD'
     | 'OP_SUB'
     | 'OP_MUL'
-    | 'OP_DUP'
-    | 'OP_SWAP'
     | 'OP_POP'
     | 'OP_MEM'
-    | 'OP_GATE'
-    | 'OP_DIODE'
 export interface SpellData {
     name: string
     start: HexPoint | null
@@ -53,8 +40,9 @@ export interface CompiledModule {
     id: string
     glyph: GlyphId
     category: GlyphCategory
-    form: FormType | null
-    triggerKind: TriggerKind | null
+    isEntity: boolean
+    isPhysics: boolean
+    isSensor: boolean
     isGate: boolean
     isDiode: boolean
     diodeInKey: string | null
@@ -77,7 +65,6 @@ export interface CompiledWire {
     bKey: string
     reachable: boolean
     flowDir: number
-    isTriggerEdge: boolean
     isDashed: boolean
 }
 export interface CompiledSpell {
@@ -92,48 +79,49 @@ export interface CompiledSpell {
     hasLoop: boolean
     inkCost: number
 }
-export interface SpellPouch {
-    elements: ElementType[]
-    split: number
-    pierce: number
-    homing: boolean
-    amp: number
-}
-export interface PayloadSpec {
-    kind: TriggerKind
-    entryKey: string
-    fromKey: string
-    immediate: boolean
-}
-export interface SpellCastEvent {
-    form: FormType
-    size: number
-    elements: ElementType[]
-    fusion: FusionType
-    angle: number
-    split: number
-    pierce: number
-    homing: boolean
-    power: number
-    area: number
-    payloads: PayloadSpec[]
-}
 export interface SparkVisual {
     from: HexPoint
     to: HexPoint
     progress: number
 }
-export interface CombatAction {
-    type: 'FIRE' | 'SHIELD' | 'DASH'
-    angle: number
-}
-export interface ArenaState {
+export interface FocusSnapshot {
+    id: number
+    kind: FocusKind
+    alive: boolean
     nearestEnemyAngle: number
     nearestEnemyDist: number
     nearbyEnemyCount: number
     aimAngle: number
     moveAngle: number
+    vitality: number
+    contacts: number
+    heat: number
+    charge: number
+    density: number
+}
+export interface LastActionLog {
+    glyph: GlyphId
+    focusKind: FocusKind
+    heat: number
+    charge: number
+    density: number
+    size: number
+}
+export interface WorldBridge {
+    getFocus(focusId: number): FocusSnapshot
+    consumeContacts(focusId: number): number
+    spawnCore(fromFocusId: number, size: number): number
+    selectFocus(fromFocusId: number, selector: number): number
+    applyForce(focusId: number, angle: number, strength: number, hasExplicitAngle: boolean): void
+    applyHeat(focusId: number, delta: number): void
+    applyCharge(focusId: number, delta: number): void
+    applyDensity(focusId: number, delta: number): void
+    releaseFocus(focusId: number, size: number): number
+}
+export interface ArenaHudState {
     hp: number
     shields: number
     score: number
+    coreCount: number
+    reactionText: string
 }
