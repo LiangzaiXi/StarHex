@@ -1,37 +1,26 @@
 import './style.css'
-import type { AppMode, CompiledSpell, GlyphCategory, LastActionLog, SlotKey, SpellData, TutorialStepId } from './types'
+import type { AppMode, CompiledSpell, GlyphCategory, LastActionLog, SlotKey, SpellData } from './types'
 import { GLYPH_LIST } from './glyphs'
-import { createDefaultGrimoire, decodeStarCode, encodeStarCode, formatKeyCode, getRecipeSpell, getTutorialSpell, loadGrimoire, loadKeybinds, saveGrimoire, saveKeybinds, SLOT_KEYS } from './codec'
+import { createDefaultGrimoire, decodeStarCode, encodeStarCode, formatKeyCode, getRecipeSpell, loadGrimoire, loadKeybinds, saveGrimoire, saveKeybinds, SLOT_KEYS } from './codec'
 import { HexEditor, type EditorTool } from './editor'
 import { CombatArena } from './combat'
-import { getLangSetting, onBrowserLanguageChange, setLangSetting, t, tCategory, tFocusKind, tGlyph, tTutorial, translateDefaultName, type Lang, type LangSetting, type TextKey } from './i18n'
+import { getLangSetting, onBrowserLanguageChange, setLangSetting, t, tCategory, tFocusKind, tGlyph, translateDefaultName, type Lang, type LangSetting, type TextKey } from './i18n'
 import { buildGlyphSvg, getManualSections, type ManualTabId } from './manual'
 import { compileSpell, PreviewWorldBridge, SpellThread } from './vm'
 import { sfx } from './audio'
 const COMBAT_EDGES_PER_SEC = 18
-const TUTORIAL_STORAGE_KEY = 'starhex_tutorial_done_v2'
-const TUTORIAL_STEPS: readonly TutorialStepId[] = ['step1', 'step2', 'step3', 'step4', 'step5']
+document.getElementById('tutorialBtn')?.remove()
+document.getElementById('tutorialCard')?.remove()
 const prepView = document.getElementById('prepView') as HTMLElement
 const combatView = document.getElementById('combatView') as HTMLElement
 const modePrepBtn = document.getElementById('modePrepBtn') as HTMLButtonElement
 const modeCombatBtn = document.getElementById('modeCombatBtn') as HTMLButtonElement
 const muteBtn = document.getElementById('muteBtn') as HTMLButtonElement
-const tutorialBtn = document.getElementById('tutorialBtn') as HTMLButtonElement | null
 const manualBtn = document.getElementById('manualBtn') as HTMLButtonElement
 const manualModal = document.getElementById('manualModal') as HTMLDivElement
 const manualCloseBtn = document.getElementById('manualCloseBtn') as HTMLButtonElement
 const manualTabs = document.getElementById('manualTabs') as HTMLElement
 const manualContent = document.getElementById('manualContent') as HTMLElement
-const tutorialCard = document.getElementById('tutorialCard') as HTMLDivElement | null
-const tutorialStepBadge = document.getElementById('tutorialStepBadge') as HTMLSpanElement | null
-const tutorialTitleEl = document.getElementById('tutorialTitleEl') as HTMLElement | null
-const tutorialGoalEl = document.getElementById('tutorialGoalEl') as HTMLElement | null
-const tutorialHintEl = document.getElementById('tutorialHintEl') as HTMLElement | null
-const tutorialStatusEl = document.getElementById('tutorialStatusEl') as HTMLSpanElement | null
-const tutorialPrevBtn = document.getElementById('tutorialPrevBtn') as HTMLButtonElement | null
-const tutorialLoadBtn = document.getElementById('tutorialLoadBtn') as HTMLButtonElement | null
-const tutorialNextBtn = document.getElementById('tutorialNextBtn') as HTMLButtonElement | null
-const tutorialSkipBtn = document.getElementById('tutorialSkipBtn') as HTMLButtonElement | null
 const langSelect = document.getElementById('langSelect') as HTMLSelectElement
 const autoLangOption = document.getElementById('autoLangOption') as HTMLOptionElement
 const editorCanvas = document.getElementById('editorCanvas') as HTMLCanvasElement
@@ -89,9 +78,6 @@ let previewFinished = false
 let previewLastAction: LastActionLog | null = null
 const speedSteps = [1, 2, 0.5]
 let speedIndex = 0
-let tutorialOpen = localStorage.getItem(TUTORIAL_STORAGE_KEY) !== '1'
-let tutorialIndex = 0
-const completedSteps = new Set<TutorialStepId>()
 const updateMuteButton = (): void => {
   muteBtn.textContent = sfx.isMuted() ? t('muteOff') : t('muteOn')
 }
@@ -106,67 +92,6 @@ const formatActionSummary = (act: LastActionLog | null): string => {
   if (!act) return t('actNone')
   const name = tGlyph(act.glyph).name
   return `${tFocusKind(act.focusKind)} · ${name}`
-}
-const checkTutorialGoal = (): void => {
-  if (!tutorialOpen || tutorialIndex >= TUTORIAL_STEPS.length || !previewThread) return
-  const stepId = TUTORIAL_STEPS[tutorialIndex]
-  const ex = previewThread.executedGlyphs
-  const comp = compiledMap[activeSlot]
-  let ok = false
-  if (stepId === 'step1') {
-    ok = ex.has('ENT_CORE') && ex.has('PHY_HEAT') && ex.has('PHY_FORCE')
-  } else if (stepId === 'step2') {
-    ok = (previewThread.usedFork || previewThread.usedSteer) && (ex.has('CTL_LEFT') || ex.has('CTL_RIGHT') || ex.has('SEN_TOUCH'))
-  } else if (stepId === 'step3') {
-    ok = ex.has('ENT_CORE') && ex.has('PHY_CHARGE') && ex.has('ENT_RELEASE')
-  } else if (stepId === 'step4') {
-    ok = ex.has('PHY_VITAL') && (ex.has('PHY_TIME') || ex.has('PHY_SOLID'))
-  } else if (stepId === 'step5') {
-    ok = comp.hasLoop && ex.has('ENT_CORE') && ex.has('PHY_VITAL')
-  }
-  if (ok && !completedSteps.has(stepId)) {
-    completedSteps.add(stepId)
-    sfx.play('shield', 0.65, 1.25)
-    renderTutorial()
-  }
-}
-const renderTutorial = (): void => {
-  if (!tutorialCard) return
-  tutorialCard.classList.toggle('hidden', !tutorialOpen || mode !== 'prep')
-  if (!tutorialOpen) return
-  if (tutorialIndex >= TUTORIAL_STEPS.length) {
-    if (tutorialStepBadge) tutorialStepBadge.textContent = `${TUTORIAL_STEPS.length} / ${TUTORIAL_STEPS.length}`
-    if (tutorialTitleEl) tutorialTitleEl.textContent = t('tutorialDone')
-    if (tutorialGoalEl) tutorialGoalEl.textContent = t('tutorialDoneDesc')
-    if (tutorialHintEl) tutorialHintEl.textContent = ''
-    if (tutorialStatusEl) {
-      tutorialStatusEl.textContent = '✓'
-      tutorialStatusEl.classList.add('done')
-    }
-    if (tutorialPrevBtn) tutorialPrevBtn.disabled = false
-    if (tutorialLoadBtn) tutorialLoadBtn.classList.add('hidden')
-    if (tutorialNextBtn) tutorialNextBtn.textContent = t('tutorialSkip')
-    return
-  }
-  const stepId = TUTORIAL_STEPS[tutorialIndex]
-  const info = tTutorial(stepId)
-  const done = completedSteps.has(stepId)
-  if (tutorialStepBadge) tutorialStepBadge.textContent = `${tutorialIndex + 1} / ${TUTORIAL_STEPS.length}`
-  if (tutorialTitleEl) tutorialTitleEl.textContent = info.title
-  if (tutorialGoalEl) tutorialGoalEl.textContent = info.goal
-  if (tutorialHintEl) tutorialHintEl.textContent = info.hint
-  if (tutorialStatusEl) {
-    tutorialStatusEl.textContent = done ? '✓' : '·'
-    tutorialStatusEl.classList.toggle('done', done)
-  }
-  if (tutorialPrevBtn) tutorialPrevBtn.disabled = tutorialIndex === 0
-  if (tutorialLoadBtn) {
-    tutorialLoadBtn.classList.remove('hidden')
-    tutorialLoadBtn.textContent = t('tutorialLoad')
-  }
-  if (tutorialNextBtn) tutorialNextBtn.textContent = t('tutorialNext')
-  if (tutorialSkipBtn) tutorialSkipBtn.textContent = t('tutorialSkip')
-  if (tutorialPrevBtn) tutorialPrevBtn.textContent = t('tutorialPrev')
 }
 const updateBindButton = (): void => {
   document.body.dataset.rebinding = rebindingSlot ? '1' : ''
@@ -344,7 +269,6 @@ const applyI18n = (): void => {
   updatePreviewHud()
   renderDrawer()
   renderManual()
-  renderTutorial()
 }
 const migrateDefaultNames = (prev: Lang, next: Lang): void => {
   for (const k of SLOT_KEYS) {
@@ -407,10 +331,9 @@ const togglePreviewRun = (): void => {
   previewLastAction = null
   previewFinished = false
   previewPaused = false
-  previewThread = new SpellThread(activeSlot, compiled, getPreviewSpeed())
+  previewThread = new SpellThread(activeSlot, compiled, getPreviewSpeed(), 2.2)
   previewThread.init(previewBridge, (id, pt) => editor.triggerPulse(id, pt))
   previewLastAction = previewThread.lastAction
-  checkTutorialGoal()
   if (!previewThread.active) previewFinished = true
   updatePreviewHud()
 }
@@ -423,10 +346,9 @@ const stepPreviewOnce = (): void => {
     previewLastAction = null
     previewFinished = false
     previewPaused = true
-    previewThread = new SpellThread(activeSlot, compiled, getPreviewSpeed())
+    previewThread = new SpellThread(activeSlot, compiled, getPreviewSpeed(), 2.2)
     previewThread.init(previewBridge, (id, pt) => editor.triggerPulse(id, pt))
     previewLastAction = previewThread.lastAction
-    checkTutorialGoal()
     if (!previewThread.active) previewFinished = true
     updatePreviewHud()
     return
@@ -435,7 +357,6 @@ const stepPreviewOnce = (): void => {
   previewBridge.tick(0.18)
   previewThread.stepOnce(previewBridge, (id, pt) => editor.triggerPulse(id, pt))
   previewLastAction = previewThread.lastAction
-  checkTutorialGoal()
   if (!previewThread.active) previewFinished = true
   updatePreviewHud()
 }
@@ -459,10 +380,8 @@ const setMode = (nextMode: AppMode): void => {
     threads.clear()
     updateSlotButtons()
     editor.resize()
-    renderTutorial()
   } else {
     stopPreview()
-    renderTutorial()
     arena.resize()
     arena.setRunning(true)
   }
@@ -499,7 +418,7 @@ const triggerSlot = (slot: SlotKey): void => {
   }
   const compiled = compiledMap[slot]
   if (!compiled.startKey) return
-  const th = new SpellThread(slot, compiled, COMBAT_EDGES_PER_SEC)
+  const th = new SpellThread(slot, compiled, COMBAT_EDGES_PER_SEC, 4.5)
   th.init(arena)
   if (th.active) threads.set(slot, th)
   updateSlotButtons()
@@ -512,49 +431,11 @@ const openManual = (): void => {
 const closeManual = (): void => {
   manualModal.classList.add('hidden')
 }
-const closeTutorial = (): void => {
-  tutorialOpen = false
-  localStorage.setItem(TUTORIAL_STORAGE_KEY, '1')
-  renderTutorial()
-}
-const openTutorial = (): void => {
-  tutorialOpen = true
-  if (tutorialIndex >= TUTORIAL_STEPS.length) tutorialIndex = 0
-  if (mode !== 'prep') setMode('prep')
-  renderTutorial()
-}
 muteBtn.addEventListener('click', () => {
   sfx.unlock()
   sfx.toggleMute()
   updateMuteButton()
 })
-tutorialBtn?.addEventListener('click', () => {
-  if (tutorialOpen && mode === 'prep') closeTutorial()
-  else openTutorial()
-})
-tutorialPrevBtn?.addEventListener('click', () => {
-  if (tutorialIndex > 0) {
-    tutorialIndex -= 1
-    renderTutorial()
-  }
-})
-tutorialNextBtn?.addEventListener('click', () => {
-  if (tutorialIndex >= TUTORIAL_STEPS.length) {
-    closeTutorial()
-    return
-  }
-  tutorialIndex += 1
-  if (tutorialIndex >= TUTORIAL_STEPS.length) {
-    localStorage.setItem(TUTORIAL_STORAGE_KEY, '1')
-  }
-  renderTutorial()
-})
-tutorialLoadBtn?.addEventListener('click', () => {
-  if (tutorialIndex >= TUTORIAL_STEPS.length) return
-  const stepId = TUTORIAL_STEPS[tutorialIndex]
-  loadSpellIntoActiveSlot(getTutorialSpell(stepId), true)
-})
-tutorialSkipBtn?.addEventListener('click', closeTutorial)
 modePrepBtn.addEventListener('click', () => setMode('prep'))
 modeCombatBtn.addEventListener('click', () => setMode('combat'))
 document.getElementById('enterCombatBtn')!.addEventListener('click', () => setMode('combat'))
@@ -764,7 +645,6 @@ const loop = (now: number): void => {
       previewBridge.tick(dt)
       previewThread.step(dt, previewBridge, (id, pt) => editor.triggerPulse(id, pt))
       previewLastAction = previewThread.lastAction
-      checkTutorialGoal()
       if (!previewThread.active) previewFinished = true
       updatePreviewHud()
     }
@@ -793,17 +673,13 @@ const loop = (now: number): void => {
       reactionBadge.classList.toggle('visible', hud.reactionText.length > 0)
     }
     let stackPreview = t('empty')
-    let manaPreview = ''
     for (const th of threads.values()) {
-      if (th.active) {
-        manaPreview = `${t('mana')} ${Math.round(th.mana)} · `
-        if (th.stack.length > 0) {
-          stackPreview = th.stack.slice(-6).map((n) => Number(n.toFixed(2))).join(' , ')
-        }
+      if (th.active && th.stack.length > 0) {
+        stackPreview = th.stack.slice(-6).map((n) => Number(n.toFixed(2))).join(' , ')
         break
       }
     }
-    combatStackText.textContent = `${manaPreview}${t('stack')} ${stackPreview}`
+    combatStackText.textContent = `${t('stack')} ${stackPreview}`
   }
   requestAnimationFrame(loop)
 }

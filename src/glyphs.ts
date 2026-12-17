@@ -10,10 +10,9 @@ export const TURN_DELTAS: Record<TurnCode, number> = {
 export interface GlyphDef {
     id: GlyphId
     category: GlyphCategory
-    turns: readonly [TurnCode, TurnCode]
+    turns: readonly TurnCode[]
     turnKey: string
     ink: number
-    manaCost: number
     previewPoints: HexPoint[]
     previewEdges: HexEdge[]
 }
@@ -70,56 +69,68 @@ export function transformHexPt(pt: HexPoint, rot: number, flip = false): HexPoin
     }
     return [q, r]
 }
-function buildMotifPreview(turns: readonly [TurnCode, TurnCode]): { points: HexPoint[]; edges: HexEdge[] } {
-    const p0: HexPoint = [0, 0]
-    const d1 = (0 + TURN_DELTAS[turns[0]]) % 6
-    const p1 = stepHex(p0, d1)
-    const d2 = (d1 + TURN_DELTAS[turns[1]]) % 6
-    const p2 = stepHex(p1, d2)
-    return {
-        points: [p0, p1, p2],
-        edges: [canonicalEdge(p0, p1), canonicalEdge(p1, p2)]
+function buildMotifPreview(turns: readonly TurnCode[]): { points: HexPoint[]; edges: HexEdge[] } {
+    const points: HexPoint[] = [[0, 0]]
+    const edges: HexEdge[] = []
+    let cur: HexPoint = [0, 0]
+    let dir = 0
+    for (const tc of turns) {
+        dir = (dir + TURN_DELTAS[tc]) % 6
+        const nxt = stepHex(cur, dir)
+        edges.push(canonicalEdge(cur, nxt))
+        points.push(nxt)
+        cur = nxt
     }
+    return { points, edges }
 }
-function defGlyph(id: GlyphId, category: GlyphCategory, turns: readonly [TurnCode, TurnCode], ink: number, manaCost: number): GlyphDef {
+function defGlyph(id: GlyphId, category: GlyphCategory, turns: readonly TurnCode[], ink: number): GlyphDef {
     const built = buildMotifPreview(turns)
     return {
         id,
         category,
         turns,
-        turnKey: `${turns[0]}-${turns[1]}`,
+        turnKey: turns.join('-'),
         ink,
-        manaCost,
         previewPoints: built.points,
         previewEdges: built.edges
     }
 }
 export const GLYPH_LIST: readonly GlyphDef[] = [
-    defGlyph('ENT_CORE', 'entity', ['L', 'L'], 10, 12),
-    defGlyph('ENT_RELEASE', 'entity', ['R', 'R'], 12, 14),
-    defGlyph('ENT_FOCUS', 'entity', ['L', 'R'], 6, 0),
-    defGlyph('PHY_FORCE', 'physics', ['SL', 'SR'], 8, 9),
-    defGlyph('PHY_HEAT', 'physics', ['L', 'SR'], 8, 9),
-    defGlyph('PHY_CHARGE', 'physics', ['SR', 'SL'], 9, 10),
-    defGlyph('PHY_SOLID', 'physics', ['R', 'SL'], 8, 9),
-    defGlyph('PHY_VITAL', 'physics', ['SL', 'L'], 9, 11),
-    defGlyph('PHY_TIME', 'physics', ['SR', 'R'], 9, 11),
-    defGlyph('SEN_ANGLE', 'sensor', ['SL', 'R'], 5, 0),
-    defGlyph('SEN_TOUCH', 'sensor', ['L', 'SL'], 5, 0),
-    defGlyph('SEN_SCAN', 'sensor', ['SR', 'L'], 5, 0),
-    defGlyph('CTL_LEFT', 'logic', ['L', 'F'], 4, 0),
-    defGlyph('CTL_RIGHT', 'logic', ['R', 'F'], 4, 0),
-    defGlyph('OP_PUSH', 'logic', ['SL', 'F'], 4, 0),
-    defGlyph('OP_ADD', 'logic', ['R', 'L'], 4, 0),
-    defGlyph('OP_SUB', 'logic', ['SR', 'F'], 4, 0),
-    defGlyph('OP_MUL', 'logic', ['F', 'SL'], 4, 0),
-    defGlyph('OP_DUP', 'logic', ['F', 'SR'], 4, 0),
-    defGlyph('OP_MEM', 'logic', ['R', 'SR'], 5, 0),
-    defGlyph('OP_SWAP', 'logic', ['SL', 'SL'], 4, 0),
-    defGlyph('OP_POP', 'logic', ['SR', 'SR'], 4, 0)
+    defGlyph('ENT_CORE', 'entity', ['L', 'L'], 8),
+    defGlyph('ENT_RELEASE', 'entity', ['R', 'R'], 10),
+    defGlyph('ENT_FOCUS', 'entity', ['L', 'R'], 5),
+    defGlyph('PHY_FORCE', 'physics', ['SL', 'SR'], 7),
+    defGlyph('PHY_HEAT', 'physics', ['L', 'SR'], 7),
+    defGlyph('PHY_CHARGE', 'physics', ['SR', 'SL'], 8),
+    defGlyph('PHY_SOLID', 'physics', ['R', 'SL'], 7),
+    defGlyph('PHY_VITAL', 'physics', ['SL', 'L'], 8),
+    defGlyph('PHY_TIME', 'physics', ['SR', 'R'], 8),
+    defGlyph('SEN_ANGLE', 'sensor', ['SL', 'R'], 4),
+    defGlyph('SEN_TOUCH', 'sensor', ['L', 'SL'], 4),
+    defGlyph('SEN_SCAN', 'sensor', ['SR', 'L'], 4),
+    defGlyph('OP_ADD', 'logic', ['R', 'L'], 3),
+    defGlyph('OP_MEM', 'logic', ['R', 'SR'], 4),
+    defGlyph('OP_PUSH', 'logic', ['SL', 'F', 'F'], 3),
+    defGlyph('OP_NEG', 'logic', ['SR', 'F', 'F'], 3),
+    defGlyph('OP_DUP', 'logic', ['SL', 'F', 'L'], 3),
+    defGlyph('OP_POP', 'logic', ['SR', 'F', 'R'], 3),
+    defGlyph('OP_MUL', 'logic', ['SL', 'F', 'R'], 3),
+    defGlyph('OP_SUB', 'logic', ['SR', 'F', 'L'], 3),
+    defGlyph('OP_HALF', 'logic', ['SL', 'F', 'SL'], 3),
+    defGlyph('OP_SWAP', 'logic', ['SR', 'F', 'SR'], 3),
+    defGlyph('CTL_LEFT', 'logic', ['SL', 'F', 'SR'], 4),
+    defGlyph('CTL_RIGHT', 'logic', ['SR', 'F', 'SL'], 4)
 ]
 export const GLYPH_MAP: Record<GlyphId, GlyphDef> = Object.fromEntries(GLYPH_LIST.map((g) => [g.id, g])) as Record<GlyphId, GlyphDef>
 export const TURN_GLYPH_MAP: Record<string, GlyphId> = Object.fromEntries(GLYPH_LIST.map((g) => [g.turnKey, g.id])) as Record<string, GlyphId>
+export const NOP_TURN_KEYS: ReadonlySet<string> = new Set(['F', 'L-F', 'R-F'])
+const prefixSet = new Set<string>()
+for (const seq of [['F'], ['L', 'F'], ['R', 'F'], ...GLYPH_LIST.map((g) => g.turns)]) {
+    for (let i = 1; i < seq.length; i++) {
+        prefixSet.add(seq.slice(0, i).join('-'))
+    }
+}
+export const TURN_PREFIX_SET: ReadonlySet<string> = prefixSet
 export function transformPreviewPoints(def: GlyphDef, origin: HexPoint, rot = 0): HexPoint[] {
     return def.previewPoints.map((pt) => {
         const tPt = transformHexPt(pt, rot, false)
@@ -128,7 +139,11 @@ export function transformPreviewPoints(def: GlyphDef, origin: HexPoint, rot = 0)
 }
 export function transformPreviewEdges(def: GlyphDef, origin: HexPoint, rot = 0): HexEdge[] {
     const pts = transformPreviewPoints(def, origin, rot)
-    return [canonicalEdge(pts[0], pts[1]), canonicalEdge(pts[1], pts[2])]
+    const out: HexEdge[] = []
+    for (let i = 0; i < pts.length - 1; i++) {
+        out.push(canonicalEdge(pts[i], pts[i + 1]))
+    }
+    return out
 }
 export function resolveVisualTheme(heat: number, charge: number, density: number, speed: number, vital = 0, timeScale = 0): FusionType {
     if (density < -0.25) return 'void'

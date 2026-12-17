@@ -536,12 +536,15 @@ export class HexEditor {
             ctx.lineWidth = Math.max(2.0, 3.4 * this.zoom)
             ctx.beginPath()
             ctx.moveTo(screenPts[0].x, screenPts[0].y)
-            ctx.lineTo(screenPts[1].x, screenPts[1].y)
-            ctx.lineTo(screenPts[2].x, screenPts[2].y)
+            for (let i = 1; i < screenPts.length; i++) {
+                ctx.lineTo(screenPts[i].x, screenPts[i].y)
+            }
             ctx.stroke()
             ctx.setLineDash([])
-            const ang = Math.atan2(screenPts[2].y - screenPts[1].y, screenPts[2].x - screenPts[1].x)
-            this.drawArrowHead(ctx, screenPts[2].x, screenPts[2].y, ang, 9 * this.zoom, 'rgba(245, 207, 122, 0.96)')
+            const last = screenPts[screenPts.length - 1]
+            const prev = screenPts[screenPts.length - 2]
+            const ang = Math.atan2(last.y - prev.y, last.x - prev.x)
+            this.drawArrowHead(ctx, last.x, last.y, ang, 9 * this.zoom, 'rgba(245, 207, 122, 0.96)')
             ctx.beginPath()
             ctx.arc(screenPts[0].x, screenPts[0].y, 7.5 * this.zoom, 0, Math.PI * 2)
             ctx.fillStyle = 'rgba(245, 207, 122, 0.28)'

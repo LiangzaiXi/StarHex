@@ -1,5 +1,5 @@
 import type { CompiledFork, CompiledMotif, CompiledSpell, CompiledWire, FocusSnapshot, GlyphId, HexEdge, HexPoint, LastActionLog, SlotKey, SparkVisual, SpellData, TurnCode, WorldBridge } from './types'
-import { canonicalEdge, edgeKey, GLYPH_MAP, hexDir, hexKey, hexToCartesian, relativeTurn, TURN_GLYPH_MAP } from './glyphs'
+import { canonicalEdge, edgeKey, GLYPH_MAP, hexDir, hexKey, hexToCartesian, NOP_TURN_KEYS, relativeTurn, TURN_GLYPH_MAP, TURN_PREFIX_SET } from './glyphs'
 export { hexDir, hexKey }
 interface RouteDecision {
     kind: 'dead' | 'step' | 'steer' | 'fork'
@@ -47,17 +47,21 @@ function decideRoute(adj: Map<string, string[]>, vertexCoords: Map<string, HexPo
         const [tc, info] = cands.entries().next().value as [TurnCode, { key: string; dir: number }]
         return { kind: 'step', nextKey: info.key, nextDir: info.dir, turnCode: tc }
     }
-    if (steer < 0) {
-        const pick = cands.get('L') ?? cands.get('SL')
-        const tc: TurnCode | null = cands.has('L') ? 'L' : (cands.has('SL') ? 'SL' : null)
-        if (pick && tc) {
-            return { kind: 'steer', nextKey: pick.key, nextDir: pick.dir, turnCode: tc }
-        }
-    } else if (steer > 0) {
-        const pick = cands.get('R') ?? cands.get('SR')
-        const tc: TurnCode | null = cands.has('R') ? 'R' : (cands.has('SR') ? 'SR' : null)
-        if (pick && tc) {
-            return { kind: 'steer', nextKey: pick.key, nextDir: pick.dir, turnCode: tc }
+    const isCross = cands.has('F') && ((cands.has('L') && cands.has('SR')) || (cands.has('R') && cands.has('SL')))
+    const isTMerge = !cands.has('F') && cands.size === 2 && ((cands.has('L') && cands.has('SR')) || (cands.has('R') && cands.has('SL')))
+    if (steer !== 0 && !isCross && !isTMerge) {
+        if (steer < 0) {
+            const pick = cands.get('L') ?? cands.get('SL')
+            const tc: TurnCode | null = cands.has('L') ? 'L' : (cands.has('SL') ? 'SL' : null)
+            if (pick && tc) {
+                return { kind: 'steer', nextKey: pick.key, nextDir: pick.dir, turnCode: tc }
+            }
+        } else {
+            const pick = cands.get('R') ?? cands.get('SR')
+            const tc: TurnCode | null = cands.has('R') ? 'R' : (cands.has('SR') ? 'SR' : null)
+            if (pick && tc) {
+                return { kind: 'steer', nextKey: pick.key, nextDir: pick.dir, turnCode: tc }
+            }
         }
     }
     const straight = cands.get('F')
@@ -162,14 +166,14 @@ export function compileSpell(spell: SpellData): CompiledSpell {
             interface TraceNode {
                 vk: string
                 dir: number
-                firstTurn: TurnCode | null
-                firstFromPt: HexPoint | null
-                firstEdge: HexEdge | null
-                firstEdgeKey: string | null
+                turnBuf: TurnCode[]
+                ptBuf: HexPoint[]
+                edgeBuf: HexEdge[]
+                edgeKeyBuf: string[]
                 steer: -1 | 0 | 1
                 isStart: boolean
             }
-            const makeSid = (n: TraceNode): string => `${n.vk}|${n.dir}|${n.firstTurn ?? '_'}|${n.steer}|${n.isStart ? 1 : 0}`
+            const makeSid = (n: TraceNode): string => `${n.vk}|${n.dir}|${n.turnBuf.join('-')}|${n.steer}|${n.isStart ? 1 : 0}`
             const visited = new Set<string>()
             const graph = new Map<string, Set<string>>()
             const addGraphEdge = (u: string, v: string): void => {
@@ -179,15 +183,15 @@ export function compileSpell(spell: SpellData): CompiledSpell {
             const queue: TraceNode[] = [{
                 vk: startKey,
                 dir: prefDir,
-                firstTurn: null,
-                firstFromPt: null,
-                firstEdge: null,
-                firstEdgeKey: null,
+                turnBuf: [],
+                ptBuf: [],
+                edgeBuf: [],
+                edgeKeyBuf: [],
                 steer: 0,
                 isStart: true
             }]
             let guard = 0
-            while (queue.length > 0 && guard < 4200) {
+            while (queue.length > 0 && guard < 4800) {
                 guard++
                 const cur = queue.shift()!
                 const sid = makeSid(cur)
@@ -213,8 +217,8 @@ export function compileSpell(spell: SpellData): CompiledSpell {
                         forkMap.set(cur.vk, fk)
                         forks.push(fk)
                     }
-                    const leftNode: TraceNode = { vk: dec.leftKey!, dir: dec.leftDir!, firstTurn: null, firstFromPt: null, firstEdge: null, firstEdgeKey: null, steer: cur.steer, isStart: false }
-                    const rightNode: TraceNode = { vk: dec.rightKey!, dir: dec.rightDir!, firstTurn: null, firstFromPt: null, firstEdge: null, firstEdgeKey: null, steer: cur.steer, isStart: false }
+                    const leftNode: TraceNode = { vk: dec.leftKey!, dir: dec.leftDir!, turnBuf: [], ptBuf: [], edgeBuf: [], edgeKeyBuf: [], steer: cur.steer, isStart: false }
+                    const rightNode: TraceNode = { vk: dec.rightKey!, dir: dec.rightDir!, turnBuf: [], ptBuf: [], edgeBuf: [], edgeKeyBuf: [], steer: cur.steer, isStart: false }
                     addGraphEdge(sid, makeSid(leftNode))
                     addGraphEdge(sid, makeSid(rightNode))
                     queue.push(leftNode, rightNode)
@@ -234,7 +238,7 @@ export function compileSpell(spell: SpellData): CompiledSpell {
                         forkMap.set(cur.vk, fk)
                         forks.push(fk)
                     }
-                    const nextNode: TraceNode = { vk: dec.nextKey!, dir: dec.nextDir!, firstTurn: null, firstFromPt: null, firstEdge: null, firstEdgeKey: null, steer: 0, isStart: false }
+                    const nextNode: TraceNode = { vk: dec.nextKey!, dir: dec.nextDir!, turnBuf: [], ptBuf: [], edgeBuf: [], edgeKeyBuf: [], steer: 0, isStart: false }
                     addGraphEdge(sid, makeSid(nextNode))
                     queue.push(nextNode)
                     continue
@@ -244,56 +248,54 @@ export function compileSpell(spell: SpellData): CompiledSpell {
                 const ek = edgeKey(curPt, nPt)
                 const w = wireMap.get(ek)
                 if (w) w.reachable = true
-                if (cur.firstTurn === null) {
-                    const nextNode: TraceNode = {
-                        vk: dec.nextKey!,
-                        dir: dec.nextDir!,
-                        firstTurn: dec.turnCode!,
-                        firstFromPt: curPt,
-                        firstEdge: edge,
-                        firstEdgeKey: ek,
-                        steer: cur.steer,
-                        isStart: false
-                    }
-                    addGraphEdge(sid, makeSid(nextNode))
-                    queue.push(nextNode)
-                } else {
-                    const tKey = `${cur.firstTurn}-${dec.turnCode!}`
+                const nextTurns = [...cur.turnBuf, dec.turnCode!]
+                const nextPts = cur.ptBuf.length === 0 ? [curPt, nPt] : [...cur.ptBuf, nPt]
+                const nextEdges = [...cur.edgeBuf, edge]
+                const nextEdgeKeys = [...cur.edgeKeyBuf, ek]
+                const tKey = nextTurns.join('-')
+                let nextSteer = cur.steer
+                let outTurns: TurnCode[] = []
+                let outPts: HexPoint[] = []
+                let outEdges: HexEdge[] = []
+                let outEdgeKeys: string[] = []
+                if (NOP_TURN_KEYS.has(tKey)) {
+                    outTurns = []
+                } else if (TURN_GLYPH_MAP[tKey]) {
                     const gid = TURN_GLYPH_MAP[tKey]
-                    let nextSteer = cur.steer
-                    if (gid) {
-                        const eKeys = [cur.firstEdgeKey!, ek]
-                        const mid = makeMotifId(gid, eKeys)
-                        if (!motifSet.has(mid)) {
-                            motifSet.add(mid)
-                            const mPts = [cur.firstFromPt!, curPt, nPt]
-                            motifs.push({
-                                id: mid,
-                                glyph: gid,
-                                category: GLYPH_MAP[gid].category,
-                                points: mPts,
-                                edges: [cur.firstEdge!, edge],
-                                edgeKeys: new Set(eKeys),
-                                centroid: computeCentroid(mPts),
-                                triggerPt: nPt
-                            })
-                        }
-                        if (gid === 'CTL_LEFT') nextSteer = -1
-                        else if (gid === 'CTL_RIGHT') nextSteer = 1
+                    const mid = makeMotifId(gid, nextEdgeKeys)
+                    if (!motifSet.has(mid)) {
+                        motifSet.add(mid)
+                        motifs.push({
+                            id: mid,
+                            glyph: gid,
+                            category: GLYPH_MAP[gid].category,
+                            points: nextPts,
+                            edges: nextEdges,
+                            edgeKeys: new Set(nextEdgeKeys),
+                            centroid: computeCentroid(nextPts),
+                            triggerPt: nPt
+                        })
                     }
-                    const nextNode: TraceNode = {
-                        vk: dec.nextKey!,
-                        dir: dec.nextDir!,
-                        firstTurn: null,
-                        firstFromPt: null,
-                        firstEdge: null,
-                        firstEdgeKey: null,
-                        steer: nextSteer,
-                        isStart: false
-                    }
-                    addGraphEdge(sid, makeSid(nextNode))
-                    queue.push(nextNode)
+                    if (gid === 'CTL_LEFT') nextSteer = -1
+                    else if (gid === 'CTL_RIGHT') nextSteer = 1
+                } else if (TURN_PREFIX_SET.has(tKey)) {
+                    outTurns = nextTurns
+                    outPts = nextPts
+                    outEdges = nextEdges
+                    outEdgeKeys = nextEdgeKeys
                 }
+                const nextNode: TraceNode = {
+                    vk: dec.nextKey!,
+                    dir: dec.nextDir!,
+                    turnBuf: outTurns,
+                    ptBuf: outPts,
+                    edgeBuf: outEdges,
+                    edgeKeyBuf: outEdgeKeys,
+                    steer: nextSteer,
+                    isStart: false
+                }
+                addGraphEdge(sid, makeSid(nextNode))
+                queue.push(nextNode)
             }
             const color = new Map<string, number>()
             const dfs = (u: string): boolean => {
@@ -622,63 +624,46 @@ interface ActiveStep {
     isBranchHop: boolean
     progress: number
 }
-interface PendingCommit {
-    glyph: GlyphId
-    motifId: string
-    pt: HexPoint
-    manaNeed: number
-    vk: string
-    dir: number
-}
 export class SpellThread {
     slot: SlotKey
     spell: CompiledSpell
     edgesPerSec: number
+    fastMult: number
     active: boolean
     focusId: number
-    mana: number
-    maxMana: number
-    manaRegen: number
     stack: number[]
     mem: Map<number, number>
     lastAction: LastActionLog | null
-    executedGlyphs: Set<GlyphId>
-    usedFork: boolean
-    usedSteer: boolean
     steer: -1 | 0 | 1
+    private castEdgeKeys: Set<string>
     private initialized: boolean
     private activeStep: ActiveStep | null
-    private pendingCommit: PendingCommit | null
-    private firstTurn: TurnCode | null
-    private firstEdgeKey: string | null
-    constructor(slot: SlotKey, spell: CompiledSpell, edgesPerSec = 18) {
+    private turnBuf: TurnCode[]
+    private edgeKeyBuf: string[]
+    constructor(slot: SlotKey, spell: CompiledSpell, edgesPerSec = 18, fastMult = 4.5) {
         this.slot = slot
         this.spell = spell
         this.edgesPerSec = edgesPerSec
+        this.fastMult = fastMult
         this.focusId = 0
-        this.maxMana = 100
-        this.mana = 100
-        this.manaRegen = 44
         this.stack = []
         this.mem = new Map()
         this.lastAction = null
-        this.executedGlyphs = new Set()
-        this.usedFork = false
-        this.usedSteer = false
         this.steer = 0
+        this.castEdgeKeys = new Set<string>()
+        for (const m of spell.motifs) {
+            if (m.glyph !== 'ENT_FOCUS' && (m.category === 'entity' || m.category === 'physics')) {
+                for (const ek of m.edgeKeys) this.castEdgeKeys.add(ek)
+            }
+        }
         this.initialized = false
         this.activeStep = null
-        this.pendingCommit = null
-        this.firstTurn = null
-        this.firstEdgeKey = null
+        this.turnBuf = []
+        this.edgeKeyBuf = []
         this.active = Boolean(spell.startKey && spell.startNextPt)
     }
     getSparkStates(): SparkVisual[] {
-        if (!this.active) return []
-        if (this.pendingCommit) {
-            return [{ from: this.pendingCommit.pt, to: this.pendingCommit.pt, progress: 0.5 }]
-        }
-        if (!this.activeStep) return []
+        if (!this.active || !this.activeStep) return []
         return [{
             from: this.activeStep.fromPt,
             to: this.activeStep.toPt,
@@ -693,49 +678,33 @@ export class SpellThread {
     }
     step(dt: number, bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
         if (!this.active) return
-        const effDt = dt * bridge.getWizardTimeRate()
-        this.mana = Math.min(this.maxMana, this.mana + this.manaRegen * effDt)
         if (!this.initialized) {
             this.init(bridge, onPulse)
             if (!this.active) return
         }
-        if (this.pendingCommit) {
-            if (this.mana < this.pendingCommit.manaNeed) return
-            const pend = this.pendingCommit
-            this.pendingCommit = null
-            this.mana = Math.max(0, this.mana - pend.manaNeed)
-            this.executeGlyph(pend.glyph, pend.motifId, pend.pt, bridge, onPulse)
-            this.advanceFromVertex(pend.vk, pend.dir, bridge, onPulse)
-            if (!this.active) return
-        }
-        let rem = effDt * this.edgesPerSec
+        let remTime = dt * bridge.getWizardTimeRate()
         let guard = 0
-        while (this.active && this.activeStep && !this.pendingCommit && rem > 0 && guard < 24) {
+        while (this.active && this.activeStep && remTime > 0 && guard < 64) {
             guard++
-            const need = 1 - this.activeStep.progress
-            if (rem >= need) {
-                rem -= need
+            const isCast = this.castEdgeKeys.has(this.activeStep.edgeKeyStr)
+            const speed = isCast ? this.edgesPerSec : this.edgesPerSec * this.fastMult
+            const needProgress = 1 - this.activeStep.progress
+            const needTime = needProgress / Math.max(0.01, speed)
+            if (remTime >= needTime) {
+                remTime -= needTime
                 const finished = this.activeStep
                 this.activeStep = null
                 this.arriveAtVertex(finished, bridge, onPulse)
             } else {
-                this.activeStep.progress += rem
-                rem = 0
+                this.activeStep.progress += remTime * speed
+                remTime = 0
             }
         }
     }
     stepOnce(bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
         if (!this.active) return
-        this.mana = this.maxMana
         if (!this.initialized) {
             this.init(bridge, onPulse)
-            return
-        }
-        if (this.pendingCommit) {
-            const pend = this.pendingCommit
-            this.pendingCommit = null
-            this.executeGlyph(pend.glyph, pend.motifId, pend.pt, bridge, onPulse)
-            this.advanceFromVertex(pend.vk, pend.dir, bridge, onPulse)
             return
         }
         if (!this.activeStep) {
@@ -748,38 +717,26 @@ export class SpellThread {
     }
     private arriveAtVertex(finished: ActiveStep, bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
         if (finished.isBranchHop) {
-            this.firstTurn = null
-            this.firstEdgeKey = null
+            this.turnBuf = []
+            this.edgeKeyBuf = []
             this.advanceFromVertex(finished.toKey, finished.dir, bridge, onPulse)
             return
         }
-        if (this.firstTurn === null) {
-            this.firstTurn = finished.turnCode
-            this.firstEdgeKey = finished.edgeKeyStr
-            this.advanceFromVertex(finished.toKey, finished.dir, bridge, onPulse)
-            return
-        }
-        const tKey = `${this.firstTurn}-${finished.turnCode}`
-        const gid = TURN_GLYPH_MAP[tKey]
-        const eKeys = [this.firstEdgeKey!, finished.edgeKeyStr]
-        this.firstTurn = null
-        this.firstEdgeKey = null
-        if (gid) {
-            const cost = Math.min(this.maxMana, GLYPH_MAP[gid].manaCost)
-            const motifId = makeMotifId(gid, eKeys)
-            if (cost > 0 && this.mana < cost) {
-                this.pendingCommit = {
-                    glyph: gid,
-                    motifId,
-                    pt: finished.toPt,
-                    manaNeed: cost,
-                    vk: finished.toKey,
-                    dir: finished.dir
-                }
-                return
-            }
-            this.mana = Math.max(0, this.mana - cost)
+        this.turnBuf.push(finished.turnCode)
+        this.edgeKeyBuf.push(finished.edgeKeyStr)
+        const tKey = this.turnBuf.join('-')
+        if (NOP_TURN_KEYS.has(tKey)) {
+            this.turnBuf = []
+            this.edgeKeyBuf = []
+        } else if (TURN_GLYPH_MAP[tKey]) {
+            const gid = TURN_GLYPH_MAP[tKey]
+            const motifId = makeMotifId(gid, this.edgeKeyBuf)
+            this.turnBuf = []
+            this.edgeKeyBuf = []
             this.executeGlyph(gid, motifId, finished.toPt, bridge, onPulse)
+        } else if (!TURN_PREFIX_SET.has(tKey)) {
+            this.turnBuf = []
+            this.edgeKeyBuf = []
         }
         this.advanceFromVertex(finished.toKey, finished.dir, bridge, onPulse)
     }
@@ -794,9 +751,8 @@ export class SpellThread {
         }
         const fromPt = this.spell.vertexCoords.get(vk)!
         if (dec.kind === 'fork') {
-            this.usedFork = true
-            this.firstTurn = null
-            this.firstEdgeKey = null
+            this.turnBuf = []
+            this.edgeKeyBuf = []
             if (onPulse) onPulse(`fork:${vk}`, fromPt)
             const val = this.stack.length > 0 ? this.stack.pop()! : 0
             const nextKey = val > 0 ? dec.leftKey! : dec.rightKey!
@@ -816,10 +772,9 @@ export class SpellThread {
             return
         }
         if (dec.kind === 'steer') {
-            this.usedSteer = true
             this.steer = 0
-            this.firstTurn = null
-            this.firstEdgeKey = null
+            this.turnBuf = []
+            this.edgeKeyBuf = []
             if (onPulse) onPulse(`fork:${vk}`, fromPt)
             const toPt = this.spell.vertexCoords.get(dec.nextKey!)!
             this.activeStep = {
@@ -849,7 +804,6 @@ export class SpellThread {
         }
     }
     private executeGlyph(g: GlyphId, motifId: string, pt: HexPoint, bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
-        this.executedGlyphs.add(g)
         if (onPulse) onPulse(motifId, pt)
         if (g === 'ENT_CORE') {
             this.focusId = bridge.spawnCore(this.focusId, 1)
@@ -900,6 +854,12 @@ export class SpellThread {
             else this.pushVal(snap.vitality)
         } else if (g === 'OP_PUSH') {
             this.pushVal(1)
+        } else if (g === 'OP_NEG') {
+            if (this.stack.length >= 1) this.pushVal(-this.stack.pop()!)
+            else this.pushVal(-1)
+        } else if (g === 'OP_HALF') {
+            if (this.stack.length >= 1) this.pushVal(this.stack.pop()! * 0.5)
+            else this.pushVal(0.5)
         } else if (g === 'OP_DUP') {
             if (this.stack.length >= 1) this.pushVal(this.stack[this.stack.length - 1])
         } else if (g === 'OP_SWAP') {
@@ -920,16 +880,12 @@ export class SpellThread {
                 const b = this.stack.pop()!
                 const a = this.stack.pop()!
                 this.pushVal(a - b)
-            } else if (this.stack.length === 1) {
-                this.pushVal(-this.stack.pop()!)
             }
         } else if (g === 'OP_MUL') {
             if (this.stack.length >= 2) {
                 const b = this.stack.pop()!
                 const a = this.stack.pop()!
                 this.pushVal(a * b)
-            } else if (this.stack.length === 1) {
-                this.pushVal(this.stack.pop()! * 0.5)
             }
         } else if (g === 'OP_POP') {
             if (this.stack.length >= 1) this.stack.pop()

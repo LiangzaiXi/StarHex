@@ -6,7 +6,6 @@ export type HexEdge = [HexPoint, HexPoint]
 export type GlyphCategory = 'entity' | 'physics' | 'sensor' | 'logic'
 export type FusionType = 'fire' | 'ice' | 'lightning' | 'water' | 'wind' | 'earth' | 'arcane' | 'steam' | 'electro' | 'frostbite' | 'lava' | 'shatter' | 'storm' | 'life' | 'void' | 'time'
 export type FocusKind = 'wizard' | 'core' | 'enemy'
-export type TutorialStepId = 'step1' | 'step2' | 'step3' | 'step4' | 'step5'
 export type TurnCode = 'F' | 'L' | 'R' | 'SL' | 'SR'
 export type GlyphId =
     | 'ENT_CORE'
@@ -18,19 +17,21 @@ export type GlyphId =
     | 'PHY_SOLID'
     | 'PHY_VITAL'
     | 'PHY_TIME'
-    | 'CTL_LEFT'
-    | 'CTL_RIGHT'
     | 'SEN_ANGLE'
     | 'SEN_TOUCH'
     | 'SEN_SCAN'
+    | 'CTL_LEFT'
+    | 'CTL_RIGHT'
     | 'OP_PUSH'
+    | 'OP_NEG'
     | 'OP_ADD'
     | 'OP_SUB'
     | 'OP_MUL'
+    | 'OP_HALF'
     | 'OP_DUP'
-    | 'OP_MEM'
     | 'OP_SWAP'
     | 'OP_POP'
+    | 'OP_MEM'
 export interface SpellData {
     name: string
     start: HexPoint | null

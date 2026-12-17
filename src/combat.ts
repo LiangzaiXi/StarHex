@@ -17,6 +17,15 @@ interface PillarObstacle {
     z: number
     radius: number
 }
+interface BeamProps {
+    heat: number
+    charge: number
+    density: number
+    vital: number
+    timeScale: number
+    size: number
+    excludeCoreId: number
+}
 interface CoreResidue {
     x: number
     z: number
@@ -1218,16 +1227,12 @@ export class CombatArena implements WorldBridge {
         }
         return sourceCharge * Math.pow(0.68, hops)
     }
-    private fireCollapsedBeam(core: ManaCore3D, dir: number): void {
-        const idx = this.cores.indexOf(core)
-        if (idx !== -1) this.cores.splice(idx, 1)
-        const sx = core.x
-        const sz = core.z
+    private castBeamRay(sx: number, sz: number, dir: number, props: BeamProps, playAudio: boolean, reactionLabel: string): { ex: number; ez: number } {
         const dx = Math.cos(dir)
         const dz = Math.sin(dir)
         const maxRange = 28.5
         let hitDist = maxRange
-        const ghost = core.density < -0.25
+        const ghost = props.density < -0.25
         if (!ghost) {
             for (const ob of this.pillars) {
                 const fx = ob.x - sx
@@ -1247,15 +1252,17 @@ export class CombatArena implements WorldBridge {
         const clampedLen = Math.hypot(ex, ez) > 29.6 ? Math.max(1, hitDist - (Math.hypot(ex, ez) - 29.6)) : hitDist
         const fxEnd = sx + dx * clampedLen
         const fzEnd = sz + dz * clampedLen
-        const theme = resolveVisualTheme(core.heat, core.charge, core.density, 30, core.vital, core.timeScale)
-        const widthScale = Math.min(2.1, 0.95 + core.size * 0.28 + Math.abs(core.vital) * 0.004)
+        const theme = resolveVisualTheme(props.heat, props.charge, props.density, 30, props.vital, props.timeScale)
+        const widthScale = Math.min(2.1, 0.92 + props.size * 0.25 + Math.abs(props.vital) * 0.004)
         this.vfx.spawnBeam(sx, sz, fxEnd, fzEnd, theme, widthScale)
-        sfx.play('beam', 0.95, core.vital <= -30 ? 0.86 : 1.05)
-        this.shake = Math.max(this.shake, 0.24)
-        this.triggerReaction(core.vital <= -30 ? '秘法死光' : (core.vital >= 30 ? '生命光束' : '射线坍缩'))
+        if (playAudio) {
+            sfx.play('beam', 0.95, props.vital <= -30 ? 0.86 : 1.05)
+            this.shake = Math.max(this.shake, 0.24)
+            this.triggerReaction(reactionLabel)
+        }
         const beamRadius = 0.85 * widthScale
-        const baseDmg = 24 + Math.abs(core.heat) * 0.28 + Math.abs(core.charge) * 0.24 + Math.max(0, -core.vital) * 0.42 + core.size * 6
-        const cond = this.getConductivity(core.heat, core.density, false)
+        const baseDmg = 24 + Math.abs(props.heat) * 0.28 + Math.abs(props.charge) * 0.24 + Math.max(0, -props.vital) * 0.42 + props.size * 6
+        const cond = this.getConductivity(props.heat, props.density, false)
         for (const en of [...this.enemies]) {
             if (en.hp <= 0) continue
             const vx = en.x - sx
@@ -1266,27 +1273,27 @@ export class CombatArena implements WorldBridge {
             const px = sx + dx * clampedProj
             const pz = sz + dz * clampedProj
             if (Math.hypot(en.x - px, en.z - pz) <= en.radius + beamRadius) {
-                const thermalDiff = Math.abs(core.heat - en.heat)
-                if (Math.abs(core.heat) >= 35 && Math.abs(en.heat) >= 25 && core.heat * en.heat < 0 && thermalDiff >= 65) {
+                const thermalDiff = Math.abs(props.heat - en.heat)
+                if (Math.abs(props.heat) >= 35 && Math.abs(en.heat) >= 25 && props.heat * en.heat < 0 && thermalDiff >= 65) {
                     this.triggerThermalShock(en.x, en.z, thermalDiff, 0.8)
                 }
-                en.heat = Math.max(-100, Math.min(100, en.heat + core.heat * 0.65))
-                en.charge = Math.max(-120, Math.min(120, en.charge + core.charge * 0.65))
-                en.timeScale = Math.max(-0.8, Math.min(0.8, en.timeScale + core.timeScale * 0.7))
+                en.heat = Math.max(-100, Math.min(100, en.heat + props.heat * 0.65))
+                en.charge = Math.max(-120, Math.min(120, en.charge + props.charge * 0.65))
+                en.timeScale = Math.max(-0.8, Math.min(0.8, en.timeScale + props.timeScale * 0.7))
                 en.contacts += 1
-                if (core.vital >= 30) {
-                    en.vital = Math.min(100, en.vital + core.vital * 0.4)
+                if (props.vital >= 30) {
+                    en.vital = Math.min(100, en.vital + props.vital * 0.4)
                     if (en.vital >= 45) en.charmTimer = Math.max(en.charmTimer, 5.5)
                     this.damageEnemy(en, baseDmg * 0.65, theme, dir, 4.0)
                 } else {
                     this.damageEnemy(en, baseDmg, theme, dir, 5.2)
                 }
-                if (Math.abs(core.charge) >= 30) {
-                    this.tryElectricDischarge(en.x, en.z, core.charge, cond, en.id, core.id)
+                if (Math.abs(props.charge) >= 30) {
+                    this.tryElectricDischarge(en.x, en.z, props.charge, cond, en.id, props.excludeCoreId)
                 }
             }
         }
-        if (core.vital >= 30) {
+        if (props.vital >= 30) {
             for (const ally of this.cores) {
                 if (!ally.isGolem) continue
                 const vx = ally.x - sx
@@ -1297,8 +1304,23 @@ export class CombatArena implements WorldBridge {
                 }
             }
         }
-        core.x = fxEnd
-        core.z = fzEnd
+        return { ex: fxEnd, ez: fzEnd }
+    }
+    private fireCollapsedBeam(core: ManaCore3D, dir: number): void {
+        const idx = this.cores.indexOf(core)
+        if (idx !== -1) this.cores.splice(idx, 1)
+        const label = core.vital <= -30 ? '秘法死光' : (core.vital >= 30 ? '生命光束' : '射线坍缩')
+        const end = this.castBeamRay(core.x, core.z, dir, {
+            heat: core.heat,
+            charge: core.charge,
+            density: core.density,
+            vital: core.vital,
+            timeScale: core.timeScale,
+            size: core.size,
+            excludeCoreId: core.id
+        }, true, label)
+        core.x = end.ex
+        core.z = end.ez
         this.disposeCore(core, true)
     }
     private spawnGravityWell(x: number, z: number, scale = 1): void {
@@ -1638,6 +1660,9 @@ export class CombatArena implements WorldBridge {
             let vital = 0
             let timeScale = 0
             let speed = 0
+            let vx = 0
+            let vz = 0
+            let coreSize = 1
             let parentFocusId = 0
             if (idx !== -1) {
                 const c = this.cores[idx]
@@ -1648,7 +1673,10 @@ export class CombatArena implements WorldBridge {
                 density = c.density
                 vital = c.vital
                 timeScale = c.timeScale
-                speed = Math.hypot(c.vx, c.vz)
+                vx = c.vx
+                vz = c.vz
+                speed = Math.hypot(vx, vz)
+                coreSize = c.size
                 parentFocusId = c.parentFocusId
                 this.disposeCore(c, false)
                 this.cores.splice(idx, 1)
@@ -1664,6 +1692,23 @@ export class CombatArena implements WorldBridge {
                 timeScale = res.timeScale
                 parentFocusId = res.parentFocusId
                 this.coreResidues.delete(focusId)
+            }
+            if (power >= 1.5 && density <= 0.25) {
+                const count = Math.max(2, Math.min(12, Math.round(power)))
+                const baseAng = speed > 1.5 ? Math.atan2(vz, vx) : this.aimAngle
+                const props: BeamProps = {
+                    heat,
+                    charge,
+                    density,
+                    vital,
+                    timeScale,
+                    size: coreSize,
+                    excludeCoreId: focusId
+                }
+                for (let i = 0; i < count; i++) {
+                    this.castBeamRay(rx, rz, baseAng + (i * Math.PI * 2) / count, props, i === 0, '星芒齐射')
+                }
+                return this.resolveParentFocus(parentFocusId)
             }
             const theme = resolveVisualTheme(heat, charge, density, speed, vital, timeScale)
             const energy = 20 + Math.abs(heat) * 0.28 + Math.abs(charge) * 0.24 + Math.max(0, density) * 10 + Math.max(0, -vital) * 0.35 + speed * 0.75
