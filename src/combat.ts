@@ -2046,21 +2046,25 @@ export class CombatArena implements WorldBridge {
     this.vfx.emitElementalBurst(en.x, 0.9, en.z, fusion, en.kind === 'golem' ? 16 : 10, en.kind === 'golem' ? 1.2 : 0.85)
     this.vfx.spawnFlash(en.x, 1.1, en.z, FUSION_PALETTE[fusion].light, 3.6, 10, 0.24)
   }
-  private hurtPlayer(dmg: number, sourceX: number, sourceZ: number): void {
+  private hurtPlayer(dmg: number, sourceX: number, sourceZ: number): boolean {
     this.wizardContacts += 1
     if (this.shields > 0) {
       this.shields -= 1
       this.shieldCooldown = Math.max(this.shieldCooldown, 1.6)
       sfx.play('hurt', 0.88, 1.12)
       this.vfx.spawnNova(this.px, this.pz, 3.2, this.shieldFusion)
-      return
+      return false
     }
     this.hp -= dmg
     this.wizardModel?.triggerOneshot('hit', 1.2)
     sfx.play('hurt', 1.0, 0.95)
     this.shake = 0.48
     this.vfx.emitElementalBurst((this.px + sourceX) * 0.5, 1.0, (this.pz + sourceZ) * 0.5, 'fire', 12, 0.9)
-    if (this.hp <= 0) this.resetBattle()
+    if (this.hp <= 0) {
+      this.resetBattle()
+      return true
+    }
+    return false
   }
   getHudState(): ArenaHudState {
     let activeCores = 0
@@ -2416,7 +2420,9 @@ export class CombatArena implements WorldBridge {
       }
     }
     for (let i = this.enemyBolts.length - 1; i >= 0; i--) {
+      if (i >= this.enemyBolts.length) continue
       const eb = this.enemyBolts[i]
+      if (!eb) continue
       const tFac = this.getPointTimeFactor(eb.x, eb.z)
       eb.x += eb.vx * dt * tFac
       eb.z += eb.vz * dt * tFac
@@ -2434,13 +2440,14 @@ export class CombatArena implements WorldBridge {
         }
       }
       if (!remove && this.wizardStealthTimer <= 0 && Math.hypot(eb.x - this.px, eb.z - this.pz) < 0.92) {
+        if (this.hurtPlayer(eb.dmg, eb.x, eb.z)) return
         remove = true
-        this.hurtPlayer(eb.dmg, eb.x, eb.z)
       }
       if (remove) {
         this.scene.remove(eb.mesh)
         for (const m of eb.mats) m.dispose()
-        this.enemyBolts.splice(i, 1)
+        const curIdx = this.enemyBolts.indexOf(eb)
+        if (curIdx !== -1) this.enemyBolts.splice(curIdx, 1)
       }
     }
     for (let i = this.enemies.length - 1; i >= 0; i--) {
@@ -2659,7 +2666,7 @@ export class CombatArena implements WorldBridge {
             sfx.play('nova', 0.72, 0.78)
             this.shake = Math.max(this.shake, 0.24)
             if (distToPlayer <= 4.4 && this.wizardStealthTimer <= 0) {
-              this.hurtPlayer(en.contactDmg * 0.7, en.x, en.z)
+              if (this.hurtPlayer(en.contactDmg * 0.7, en.x, en.z)) return
             }
           }
         }
@@ -2725,7 +2732,7 @@ export class CombatArena implements WorldBridge {
             if (curIdx !== -1) this.killEnemyAt(curIdx, this.shieldFusion)
           }
         } else {
-          this.hurtPlayer(en.contactDmg, en.x, en.z)
+          if (this.hurtPlayer(en.contactDmg, en.x, en.z)) return
           if (en.kind === 'golem' || en.kind === 'charger') {
             const away = angToPlayer + Math.PI
             en.vx += Math.cos(away) * 9
@@ -2738,7 +2745,6 @@ export class CombatArena implements WorldBridge {
             const curIdx = this.enemies.indexOf(en)
             if (curIdx !== -1) this.enemies.splice(curIdx, 1)
           }
-          if (this.enemies.length === 0) break
         }
       }
     }
