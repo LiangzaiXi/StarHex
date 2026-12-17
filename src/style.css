@@ -932,4 +932,53 @@ input[type="text"]:focus {
     justify-content: center;
   }
 
+  .manual-prompt-box {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .manual-prompt-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .manual-prompt-copy {
+    padding: 8px 16px;
+    font-size: 13px;
+    font-weight: 700;
+    border-color: rgba(245, 207, 122, 0.72);
+    color: #fff2cc;
+    background: rgba(245, 207, 122, 0.16);
+  }
+
+  .manual-prompt-copy.copied {
+    border-color: rgba(62, 240, 136, 0.85);
+    color: #baffd6;
+    background: rgba(44, 232, 120, 0.2);
+  }
+
+  .manual-prompt-hint {
+    margin: 0;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: #b9c8e4;
+  }
+
+  .manual-prompt-area {
+    width: 100%;
+    min-height: 360px;
+    padding: 12px;
+    border-radius: 8px;
+    border: 1px solid rgba(245, 207, 122, 0.28);
+    background: #0b101d;
+    color: #e6eefc;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.6;
+    resize: vertical;
+    box-sizing: border-box;
+  }
+
 }

@@ -202,6 +202,45 @@ const renderManual = (): void => {
   intro.className = 'manual-intro'
   intro.textContent = current.intro
   manualContent.appendChild(intro)
+  if (current.promptText) {
+    const promptBox = document.createElement('div')
+    promptBox.className = 'manual-prompt-box'
+    const bar = document.createElement('div')
+    bar.className = 'manual-prompt-bar'
+    const copyBtn = document.createElement('button')
+    copyBtn.className = 'mini-btn manual-prompt-copy'
+    copyBtn.textContent = current.copyLabel ?? t('exportBtn')
+    const area = document.createElement('textarea')
+    area.className = 'manual-prompt-area'
+    area.readOnly = true
+    area.value = current.promptText
+    copyBtn.addEventListener('click', () => {
+      const text = current.promptText ?? ''
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        void navigator.clipboard.writeText(text)
+      } else {
+        area.focus()
+        area.select()
+        document.execCommand('copy')
+      }
+      copyBtn.textContent = current.copiedLabel ?? t('copied')
+      copyBtn.classList.add('copied')
+      window.setTimeout(() => {
+        copyBtn.textContent = current.copyLabel ?? t('exportBtn')
+        copyBtn.classList.remove('copied')
+      }, 1500)
+    })
+    bar.appendChild(copyBtn)
+    promptBox.appendChild(bar)
+    if (current.promptHint) {
+      const hint = document.createElement('p')
+      hint.className = 'manual-prompt-hint'
+      hint.textContent = current.promptHint
+      promptBox.appendChild(hint)
+    }
+    promptBox.appendChild(area)
+    manualContent.appendChild(promptBox)
+  }
   for (const item of current.items) {
     const card = document.createElement('div')
     card.className = item.diagramSvg ? 'manual-item has-diagram' : 'manual-item'
