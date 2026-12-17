@@ -7,55 +7,50 @@ export type GlyphCategory = 'entity' | 'physics' | 'sensor' | 'logic'
 export type FusionType = 'fire' | 'ice' | 'lightning' | 'water' | 'wind' | 'earth' | 'arcane' | 'steam' | 'electro' | 'frostbite' | 'lava' | 'shatter' | 'storm'
 export type FocusKind = 'wizard' | 'core' | 'enemy'
 export type TutorialStepId = 'step1' | 'step2' | 'step3' | 'step4' | 'step5'
+export type TurnCode = 'L' | 'R' | 'SL' | 'SR'
 export type GlyphId =
     | 'ENT_CORE'
     | 'ENT_RELEASE'
     | 'ENT_FOCUS'
     | 'ENT_HOME'
     | 'PHY_FORCE'
-    | 'PHY_HEAT'
     | 'PHY_CHARGE'
+    | 'PHY_HEAT'
     | 'PHY_SOLID'
     | 'SEN_ANGLE'
     | 'SEN_DIST'
-    | 'SEN_LIFE'
     | 'SEN_TOUCH'
+    | 'SEN_LIFE'
     | 'SEN_COUNT'
-    | 'OP_DIODE'
-    | 'OP_GATE'
     | 'OP_PUSH'
+    | 'OP_POP'
+    | 'OP_SUB'
+    | 'OP_ADD'
+    | 'OP_MUL'
     | 'OP_DUP'
     | 'OP_SWAP'
-    | 'OP_ADD'
-    | 'OP_SUB'
-    | 'OP_MUL'
-    | 'OP_POP'
     | 'OP_MEM'
 export interface SpellData {
     name: string
     start: HexPoint | null
+    startDir?: number
     edges: HexEdge[]
 }
-export interface CompiledModule {
+export interface CompiledMotif {
     id: string
     glyph: GlyphId
     category: GlyphCategory
-    isEntity: boolean
-    isPhysics: boolean
-    isSensor: boolean
-    isGate: boolean
-    isDiode: boolean
-    diodeInKey: string | null
-    diodeOutKey: string | null
-    isHollow: boolean
-    size: number
-    cycle: HexPoint[]
+    points: HexPoint[]
     edges: HexEdge[]
     edgeKeys: Set<string>
-    vertexKeys: Set<string>
-    adj: Map<string, string[]>
     centroid: { x: number; y: number }
-    reachable: boolean
+    triggerPt: HexPoint
+}
+export interface CompiledFork {
+    vertexKey: string
+    pt: HexPoint
+    leftEdgeKey: string
+    rightEdgeKey: string
 }
 export interface CompiledWire {
     key: string
@@ -64,16 +59,16 @@ export interface CompiledWire {
     aKey: string
     bKey: string
     reachable: boolean
-    flowDir: number
-    isDashed: boolean
+    isRightBranch: boolean
 }
 export interface CompiledSpell {
     startKey: string | null
-    modules: CompiledModule[]
-    moduleMap: Map<string, CompiledModule>
-    modulesByVertex: Map<string, CompiledModule[]>
+    startDir: number
+    startNextPt: HexPoint | null
+    motifs: CompiledMotif[]
+    forks: CompiledFork[]
     wires: CompiledWire[]
-    wireAdj: Map<string, string[]>
+    adj: Map<string, string[]>
     vertexCoords: Map<string, HexPoint>
     edgeSet: Set<string>
     hasLoop: boolean

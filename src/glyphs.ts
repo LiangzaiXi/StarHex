@@ -1,16 +1,20 @@
-import type { FusionType, GlyphCategory, GlyphId, HexEdge, HexPoint } from './types'
+import type { FusionType, GlyphCategory, GlyphId, HexEdge, HexPoint, TurnCode } from './types'
 export const HEX_DIRS: readonly HexPoint[] = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]]
+export const TURN_DELTAS: Record<TurnCode, number> = {
+    L: 5,
+    R: 1,
+    SL: 4,
+    SR: 2
+}
 export interface GlyphDef {
     id: GlyphId
     category: GlyphCategory
-    isHollowForm: boolean
+    turns: readonly TurnCode[]
+    turnKey: string
     ink: number
     manaCost: number
+    previewPoints: HexPoint[]
     previewEdges: HexEdge[]
-    isGate?: boolean
-    isDiode?: boolean
-    diodeIn?: HexPoint
-    diodeOut?: HexPoint
 }
 export function hexKey(q: number, r: number): string {
     return `${q},${r}`
@@ -26,6 +30,15 @@ export function hexDir(a: HexPoint, b: HexPoint): number {
         if (HEX_DIRS[i][0] === dq && HEX_DIRS[i][1] === dr) return i
     }
     return -1
+}
+export function relativeTurn(prevDir: number, nextDir: number): 'F' | 'B' | TurnCode {
+    const diff = (nextDir - prevDir + 6) % 6
+    if (diff === 0) return 'F'
+    if (diff === 5) return 'L'
+    if (diff === 1) return 'R'
+    if (diff === 4) return 'SL'
+    if (diff === 2) return 'SR'
+    return 'B'
 }
 export function canonicalEdge(a: HexPoint, b: HexPoint): HexEdge {
     if (a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1])) {
@@ -43,7 +56,7 @@ export function hexToCartesian(q: number, r: number): { x: number; y: number } {
         y: 1.5 * r
     }
 }
-export function transformHexPt(pt: HexPoint, rot: number, flip: boolean): HexPoint {
+export function transformHexPt(pt: HexPoint, rot: number, flip = false): HexPoint {
     let q = pt[0]
     let r = pt[1]
     if (flip) r = -q - r
@@ -56,107 +69,74 @@ export function transformHexPt(pt: HexPoint, rot: number, flip: boolean): HexPoi
     }
     return [q, r]
 }
-function loopEdges(pts: HexPoint[]): HexEdge[] {
-    const out: HexEdge[] = []
-    for (let i = 0; i < pts.length; i++) {
-        out.push(canonicalEdge(pts[i], pts[(i + 1) % pts.length]))
+function buildMotifPreview(turns: readonly TurnCode[]): { points: HexPoint[]; edges: HexEdge[] } {
+    const points: HexPoint[] = [[0, 0], [1, 0]]
+    let cur: HexPoint = [1, 0]
+    let dir = 0
+    for (const tc of turns) {
+        dir = (dir + TURN_DELTAS[tc]) % 6
+        cur = stepHex(cur, dir)
+        points.push(cur)
     }
-    return out
-}
-function withChords(base: HexEdge[], chords: HexEdge[]): HexEdge[] {
-    const map = new Map<string, HexEdge>()
-    for (const e of [...base, ...chords]) {
-        const c = canonicalEdge(e[0], e[1])
-        map.set(edgeKey(c[0], c[1]), c)
+    cur = stepHex(cur, dir)
+    points.push(cur)
+    const edges: HexEdge[] = []
+    for (let i = 1; i < points.length; i++) {
+        edges.push(canonicalEdge(points[i - 1], points[i]))
     }
-    return Array.from(map.values())
+    return { points, edges }
 }
-const TRI_OUTER = loopEdges([[0, 0], [1, 0], [1, -1]])
-const DIA_OUTER = loopEdges([[0, 0], [1, 0], [2, -1], [1, -1]])
-const TRAP_OUTER = loopEdges([[0, 0], [1, 0], [2, 0], [2, -1], [1, -1]])
-const PARA_OUTER = loopEdges([[0, 0], [1, 0], [2, 0], [3, -1], [2, -1], [1, -1]])
-const HEX_OUTER = loopEdges([[0, 0], [0, 1], [1, 1], [2, 0], [2, -1], [1, -1]])
-const CHEV_OUTER = loopEdges([[0, 0], [1, -1], [2, -1], [2, 0], [1, 0], [0, 1]])
-const DIODE_OUTER = loopEdges([[0, 0], [-1, 1], [0, 1], [1, 1], [2, 0], [2, -1], [1, -1], [0, -1]])
-const HEX_RING_VERTS: HexPoint[] = [[2, 0], [1, 1], [0, 1], [0, 0], [1, -1], [2, -1]]
-function spokedHex(spokes: number[]): HexEdge[] {
-    return withChords(HEX_OUTER, spokes.map((i) => [[1, 0], HEX_RING_VERTS[i]] as HexEdge))
+function defGlyph(id: GlyphId, category: GlyphCategory, turns: readonly TurnCode[], ink: number, manaCost: number): GlyphDef {
+    const built = buildMotifPreview(turns)
+    return {
+        id,
+        category,
+        turns,
+        turnKey: turns.join('-'),
+        ink,
+        manaCost,
+        previewPoints: built.points,
+        previewEdges: built.edges
+    }
 }
 export const GLYPH_LIST: readonly GlyphDef[] = [
-    { id: 'ENT_CORE', category: 'entity', isHollowForm: true, ink: 10, manaCost: 14, previewEdges: TRI_OUTER },
-    { id: 'ENT_RELEASE', category: 'entity', isHollowForm: true, ink: 14, manaCost: 16, previewEdges: HEX_OUTER },
-    { id: 'ENT_FOCUS', category: 'entity', isHollowForm: true, ink: 8, manaCost: 0, previewEdges: TRAP_OUTER },
-    { id: 'ENT_HOME', category: 'entity', isHollowForm: true, ink: 6, manaCost: 0, previewEdges: DIA_OUTER },
-    { id: 'PHY_FORCE', category: 'physics', isHollowForm: true, ink: 10, manaCost: 10, previewEdges: CHEV_OUTER },
-    { id: 'PHY_HEAT', category: 'physics', isHollowForm: false, ink: 8, manaCost: 10, previewEdges: withChords(loopEdges([[0, 0], [0, 1], [1, 0], [1, -1]]), [[[0, 0], [1, 0]]]) },
-    { id: 'PHY_CHARGE', category: 'physics', isHollowForm: false, ink: 10, manaCost: 12, previewEdges: withChords(PARA_OUTER, [[[1, 0], [1, -1]], [[1, 0], [2, -1]], [[2, 0], [2, -1]]]) },
-    { id: 'PHY_SOLID', category: 'physics', isHollowForm: false, ink: 9, manaCost: 10, previewEdges: withChords(TRAP_OUTER, [[[1, 0], [1, -1]], [[1, 0], [2, -1]]]) },
-    { id: 'SEN_ANGLE', category: 'sensor', isHollowForm: false, ink: 6, manaCost: 0, previewEdges: withChords(HEX_OUTER, [[[2, 0], [3, -1]], [[2, -1], [3, -1]]]) },
-    { id: 'SEN_DIST', category: 'sensor', isHollowForm: false, ink: 6, manaCost: 0, previewEdges: withChords(PARA_OUTER, [[[2, 0], [3, 0]], [[3, -1], [3, 0]]]) },
-    { id: 'SEN_LIFE', category: 'sensor', isHollowForm: false, ink: 6, manaCost: 0, previewEdges: spokedHex([0, 1, 3, 4]) },
-    { id: 'SEN_TOUCH', category: 'sensor', isHollowForm: false, ink: 7, manaCost: 0, previewEdges: withChords(PARA_OUTER, [[[1, 0], [1, -1]]]) },
-    { id: 'SEN_COUNT', category: 'sensor', isHollowForm: false, ink: 6, manaCost: 0, previewEdges: spokedHex([0, 2]) },
-    { id: 'OP_DIODE', category: 'logic', isHollowForm: false, ink: 5, manaCost: 0, isDiode: true, diodeIn: [0, 0], diodeOut: [2, 0], previewEdges: DIODE_OUTER },
-    { id: 'OP_GATE', category: 'logic', isHollowForm: false, ink: 6, manaCost: 0, isGate: true, previewEdges: withChords(TRAP_OUTER, [[[1, 0], [1, -1]]]) },
-    { id: 'OP_PUSH', category: 'logic', isHollowForm: false, ink: 4, manaCost: 0, previewEdges: withChords(PARA_OUTER, [[[2, -1], [3, -2]], [[3, -1], [3, -2]]]) },
-    { id: 'OP_DUP', category: 'logic', isHollowForm: false, ink: 4, manaCost: 0, previewEdges: withChords(CHEV_OUTER, [[[0, 0], [1, 0]], [[1, 0], [1, -1]]]) },
-    { id: 'OP_SWAP', category: 'logic', isHollowForm: false, ink: 4, manaCost: 0, previewEdges: withChords(CHEV_OUTER, [[[0, 0], [1, 0]], [[1, 0], [2, -1]]]) },
-    { id: 'OP_ADD', category: 'logic', isHollowForm: false, ink: 5, manaCost: 0, previewEdges: withChords(PARA_OUTER, [[[1, 0], [1, -1]], [[1, 0], [2, -1]]]) },
-    { id: 'OP_SUB', category: 'logic', isHollowForm: false, ink: 5, manaCost: 0, previewEdges: withChords(CHEV_OUTER, [[[0, 0], [1, 0]]]) },
-    { id: 'OP_MUL', category: 'logic', isHollowForm: false, ink: 6, manaCost: 0, previewEdges: withChords(CHEV_OUTER, [[[0, 0], [1, 0]], [[1, 0], [1, -1]], [[1, 0], [2, -1]]]) },
-    { id: 'OP_POP', category: 'logic', isHollowForm: false, ink: 4, manaCost: 0, previewEdges: spokedHex([0, 5, 4]) },
-    { id: 'OP_MEM', category: 'logic', isHollowForm: false, ink: 6, manaCost: 0, previewEdges: spokedHex([0, 5, 3]) }
+    defGlyph('ENT_CORE', 'entity', ['L', 'L'], 10, 14),
+    defGlyph('ENT_RELEASE', 'entity', ['R', 'R'], 14, 16),
+    defGlyph('ENT_FOCUS', 'entity', ['L', 'R'], 8, 0),
+    defGlyph('ENT_HOME', 'entity', ['R', 'L'], 6, 0),
+    defGlyph('PHY_FORCE', 'physics', ['SL', 'SR'], 10, 10),
+    defGlyph('PHY_CHARGE', 'physics', ['SR', 'SL'], 10, 12),
+    defGlyph('PHY_HEAT', 'physics', ['L', 'SR'], 8, 10),
+    defGlyph('PHY_SOLID', 'physics', ['R', 'SL'], 9, 10),
+    defGlyph('SEN_ANGLE', 'sensor', ['SL', 'R'], 6, 0),
+    defGlyph('SEN_DIST', 'sensor', ['SR', 'L'], 6, 0),
+    defGlyph('SEN_TOUCH', 'sensor', ['L', 'SL'], 7, 0),
+    defGlyph('SEN_LIFE', 'sensor', ['R', 'SR'], 6, 0),
+    defGlyph('SEN_COUNT', 'sensor', ['SL', 'L'], 6, 0),
+    defGlyph('OP_PUSH', 'logic', ['SL'], 4, 0),
+    defGlyph('OP_POP', 'logic', ['SR'], 4, 0),
+    defGlyph('OP_SUB', 'logic', ['SR', 'R'], 5, 0),
+    defGlyph('OP_ADD', 'logic', ['L', 'R', 'L'], 5, 0),
+    defGlyph('OP_MUL', 'logic', ['R', 'L', 'R'], 6, 0),
+    defGlyph('OP_DUP', 'logic', ['L', 'L', 'R'], 4, 0),
+    defGlyph('OP_SWAP', 'logic', ['R', 'R', 'L'], 4, 0),
+    defGlyph('OP_MEM', 'logic', ['L', 'L', 'L'], 6, 0)
 ]
 export const GLYPH_MAP: Record<GlyphId, GlyphDef> = Object.fromEntries(GLYPH_LIST.map((g) => [g.id, g])) as Record<GlyphId, GlyphDef>
-export interface OrientedTemplate {
-    edges: HexEdge[]
-    verts: HexPoint[]
-    inPt?: HexPoint
-    outPt?: HexPoint
-}
-export function buildOrientedTemplates(edges: HexEdge[], inPt?: HexPoint, outPt?: HexPoint): OrientedTemplate[] {
-    const seen = new Set<string>()
-    const out: OrientedTemplate[] = []
-    for (let rot = 0; rot < 6; rot++) {
-        for (const flip of [false, true]) {
-            const transformed = edges.map(([a, b]) => canonicalEdge(transformHexPt(a, rot, flip), transformHexPt(b, rot, flip)))
-            let minQ = Infinity
-            let minR = Infinity
-            for (const [a, b] of transformed) {
-                for (const p of [a, b]) {
-                    if (p[0] < minQ || (p[0] === minQ && p[1] < minR)) {
-                        minQ = p[0]
-                        minR = p[1]
-                    }
-                }
-            }
-            const shifted = transformed.map(([a, b]) => canonicalEdge([a[0] - minQ, a[1] - minR], [b[0] - minQ, b[1] - minR]))
-            const sig = shifted.map(([a, b]) => edgeKey(a, b)).sort().join(';')
-            if (seen.has(sig)) continue
-            seen.add(sig)
-            const vMap = new Map<string, HexPoint>()
-            for (const [a, b] of shifted) {
-                vMap.set(hexKey(a[0], a[1]), a)
-                vMap.set(hexKey(b[0], b[1]), b)
-            }
-            const tpl: OrientedTemplate = { edges: shifted, verts: Array.from(vMap.values()) }
-            if (inPt && outPt) {
-                const ti = transformHexPt(inPt, rot, flip)
-                const to = transformHexPt(outPt, rot, flip)
-                tpl.inPt = [ti[0] - minQ, ti[1] - minR]
-                tpl.outPt = [to[0] - minQ, to[1] - minR]
-            }
-            out.push(tpl)
-        }
-    }
-    return out
+export const TURN_GLYPH_MAP: Record<string, GlyphId> = Object.fromEntries(GLYPH_LIST.map((g) => [g.turnKey, g.id])) as Record<string, GlyphId>
+export function transformPreviewPoints(def: GlyphDef, origin: HexPoint, rot = 0): HexPoint[] {
+    return def.previewPoints.map((pt) => {
+        const tPt = transformHexPt(pt, rot, false)
+        return [origin[0] + tPt[0], origin[1] + tPt[1]] as HexPoint
+    })
 }
 export function transformPreviewEdges(def: GlyphDef, origin: HexPoint, rot = 0): HexEdge[] {
-    return def.previewEdges.map(([a, b]) => {
-        const ta = transformHexPt(a, rot, false)
-        const tb = transformHexPt(b, rot, false)
-        return canonicalEdge([origin[0] + ta[0], origin[1] + ta[1]], [origin[0] + tb[0], origin[1] + tb[1]])
-    })
+    const pts = transformPreviewPoints(def, origin, rot)
+    const out: HexEdge[] = []
+    for (let i = 1; i < pts.length; i++) {
+        out.push(canonicalEdge(pts[i - 1], pts[i]))
+    }
+    return out
 }
 export function resolveVisualTheme(heat: number, charge: number, density: number, speed: number): FusionType {
     if (heat >= 35) {

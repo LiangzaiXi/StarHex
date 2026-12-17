@@ -1,9 +1,20 @@
-import type { CompiledModule, CompiledSpell, CompiledWire, FocusSnapshot, GlyphId, HexEdge, HexPoint, LastActionLog, SlotKey, SparkVisual, SpellData, WorldBridge } from './types'
-import { buildOrientedTemplates, canonicalEdge, edgeKey, GLYPH_LIST, GLYPH_MAP, hexDir, hexKey, hexToCartesian, stepHex } from './glyphs'
+import type { CompiledFork, CompiledMotif, CompiledSpell, CompiledWire, FocusSnapshot, GlyphId, HexEdge, HexPoint, LastActionLog, SlotKey, SparkVisual, SpellData, TurnCode, WorldBridge } from './types'
+import { canonicalEdge, edgeKey, GLYPH_MAP, hexDir, hexKey, hexToCartesian, relativeTurn, TURN_GLYPH_MAP } from './glyphs'
 export { hexDir, hexKey }
-const CHORDED_TEMPLATES = GLYPH_LIST.filter((g) => !g.isHollowForm)
-    .sort((a, b) => b.previewEdges.length - a.previewEdges.length)
-    .map((def) => ({ def, templates: buildOrientedTemplates(def.previewEdges, def.diodeIn, def.diodeOut) }))
+interface RouteDecision {
+    kind: 'dead' | 'straight' | 'turn' | 'fork'
+    nextKey?: string
+    nextDir?: number
+    turnCode?: TurnCode
+    leftKey?: string
+    leftDir?: number
+    rightKey?: string
+    rightDir?: number
+}
+function dirDistance(a: number, b: number): number {
+    const diff = (b - a + 6) % 6
+    return Math.min(diff, 6 - diff)
+}
 function computeCentroid(pts: HexPoint[]): { x: number; y: number } {
     let sx = 0
     let sy = 0
@@ -15,593 +26,265 @@ function computeCentroid(pts: HexPoint[]): { x: number; y: number } {
     const n = Math.max(1, pts.length)
     return { x: sx / n, y: sy / n }
 }
-function angleDiff(a: number, b: number): number {
-    let d = a - b
-    while (d > Math.PI) d -= Math.PI * 2
-    while (d < -Math.PI) d += Math.PI * 2
-    return d
+function makeMotifId(glyph: GlyphId, edgeKeys: string[]): string {
+    return `${glyph}:${[...edgeKeys].sort().join(';')}`
 }
-function buildAdj(edges: HexEdge[]): Map<string, string[]> {
-    const adj = new Map<string, string[]>()
-    for (const [a, b] of edges) {
-        const ak = hexKey(a[0], a[1])
-        const bk = hexKey(b[0], b[1])
-        if (!adj.has(ak)) adj.set(ak, [])
-        if (!adj.has(bk)) adj.set(bk, [])
-        if (!adj.get(ak)!.includes(bk)) adj.get(ak)!.push(bk)
-        if (!adj.get(bk)!.includes(ak)) adj.get(bk)!.push(ak)
+function pickStartEdge(adj: Map<string, string[]>, vertexCoords: Map<string, HexPoint>, startKey: string, prefDir: number): { nextKey: string; dir: number } | null {
+    const startPt = vertexCoords.get(startKey)
+    if (!startPt) return null
+    const nbrs = adj.get(startKey) ?? []
+    if (nbrs.length === 0) return null
+    let bestKey = ''
+    let bestDir = 0
+    let bestDist = Infinity
+    for (const nk of nbrs) {
+        const nPt = vertexCoords.get(nk)
+        if (!nPt) continue
+        const d = hexDir(startPt, nPt)
+        if (d === -1) continue
+        const dist = dirDistance(prefDir, d)
+        if (dist < bestDist || (dist === bestDist && d < bestDir)) {
+            bestDist = dist
+            bestDir = d
+            bestKey = nk
+        }
     }
-    return adj
+    return bestKey ? { nextKey: bestKey, dir: bestDir } : null
 }
-function extractOuterCycle(edges: HexEdge[], vertexCoords: Map<string, HexPoint>): HexPoint[] {
-    const adj = buildAdj(edges)
-    const verts = Array.from(adj.keys())
-    if (verts.length < 3) return []
-    let start = verts[0]
-    let startPt = vertexCoords.get(start)!
-    for (const vk of verts) {
-        const p = vertexCoords.get(vk)!
-        if (p[0] < startPt[0] || (p[0] === startPt[0] && p[1] < startPt[1])) {
-            start = vk
-            startPt = p
-        }
+function decideRoute(adj: Map<string, string[]>, vertexCoords: Map<string, HexPoint>, curKey: string, heading: number): RouteDecision {
+    const curPt = vertexCoords.get(curKey)
+    if (!curPt) return { kind: 'dead' }
+    const cands = new Map<'F' | TurnCode, { key: string; dir: number }>()
+    for (const nk of adj.get(curKey) ?? []) {
+        const nPt = vertexCoords.get(nk)
+        if (!nPt) continue
+        const nd = hexDir(curPt, nPt)
+        if (nd === -1) continue
+        const rt = relativeTurn(heading, nd)
+        if (rt === 'B') continue
+        cands.set(rt, { key: nk, dir: nd })
     }
-    const cycle: HexPoint[] = [startPt]
-    let cur = start
-    let prevAngle = Math.PI
-    const limit = verts.length + 4
-    for (let step = 0; step < limit; step++) {
-        const curPt = vertexCoords.get(cur)!
-        const curC = hexToCartesian(curPt[0], curPt[1])
-        const nbrs = adj.get(cur) ?? []
-        let best = ''
-        let bestTurn = Infinity
-        for (const nk of nbrs) {
-            const nPt = vertexCoords.get(nk)!
-            const nC = hexToCartesian(nPt[0], nPt[1])
-            const ang = Math.atan2(nC.y - curC.y, nC.x - curC.x)
-            let turn = ang - (prevAngle + Math.PI)
-            while (turn <= 0) turn += Math.PI * 2
-            while (turn > Math.PI * 2) turn -= Math.PI * 2
-            if (turn < bestTurn) {
-                bestTurn = turn
-                best = nk
-            }
-        }
-        if (!best) break
-        const nextPt = vertexCoords.get(best)!
-        const nextC = hexToCartesian(nextPt[0], nextPt[1])
-        prevAngle = Math.atan2(nextC.y - curC.y, nextC.x - curC.x)
-        cycle.push(nextPt)
-        cur = best
-        if (cur === start) break
+    if (cands.size === 0) return { kind: 'dead' }
+    const straight = cands.get('F')
+    if (straight) {
+        return { kind: 'straight', nextKey: straight.key, nextDir: straight.dir }
     }
-    return cycle
-}
-interface ModuleExit {
-    kind: 'wire' | 'touch'
-    fromKey: string
-    toKey: string
-    touchModId?: string
-    dirAngle: number
-}
-function collectModuleExits(spell: CompiledSpell, mod: CompiledModule, entryKey: string, prevKey: string | null): ModuleExit[] {
-    const vc = spell.vertexCoords
-    if (mod.isDiode) {
-        if (entryKey !== mod.diodeInKey || !mod.diodeOutKey) return []
-        const outKey = mod.diodeOutKey
-        const outPt = vc.get(outKey)!
-        const outC = hexToCartesian(outPt[0], outPt[1])
-        const inPt = vc.get(entryKey)!
-        const inC = hexToCartesian(inPt[0], inPt[1])
-        const refAngle = Math.atan2(outC.y - inC.y, outC.x - inC.x)
-        const diodeExits: ModuleExit[] = []
-        for (const nbr of spell.wireAdj.get(outKey) ?? []) {
-            if (outKey === entryKey && nbr === prevKey) continue
-            if (mod.vertexKeys.has(nbr)) continue
-            const nPt = vc.get(nbr)!
-            const nC = hexToCartesian(nPt[0], nPt[1])
-            diodeExits.push({
-                kind: 'wire',
-                fromKey: outKey,
-                toKey: nbr,
-                dirAngle: Math.atan2(nC.y - outC.y, nC.x - outC.x)
-            })
-        }
-        for (const other of spell.modulesByVertex.get(outKey) ?? []) {
-            if (other.id === mod.id) continue
-            if (other.isDiode && outKey !== other.diodeInKey) continue
-            diodeExits.push({
-                kind: 'touch',
-                fromKey: outKey,
-                toKey: outKey,
-                touchModId: other.id,
-                dirAngle: Math.atan2(other.centroid.y - outC.y, other.centroid.x - outC.x)
-            })
-        }
-        return diodeExits.sort((a, b) => Math.abs(angleDiff(a.dirAngle, refAngle)) - Math.abs(angleDiff(b.dirAngle, refAngle)))
+    const left = cands.get('L')
+    const right = cands.get('R')
+    if (left && right) {
+        return { kind: 'fork', leftKey: left.key, leftDir: left.dir, rightKey: right.key, rightDir: right.dir }
     }
-    const entryPt = vc.get(entryKey)!
-    const entryC = hexToCartesian(entryPt[0], entryPt[1])
-    let inAngle = Math.atan2(mod.centroid.y - entryC.y, mod.centroid.x - entryC.x)
-    if (prevKey && vc.has(prevKey)) {
-        const prevPt = vc.get(prevKey)!
-        const prevC = hexToCartesian(prevPt[0], prevPt[1])
-        inAngle = Math.atan2(entryC.y - prevC.y, entryC.x - prevC.x)
+    if (left) return { kind: 'turn', nextKey: left.key, nextDir: left.dir, turnCode: 'L' }
+    if (right) return { kind: 'turn', nextKey: right.key, nextDir: right.dir, turnCode: 'R' }
+    const sLeft = cands.get('SL')
+    const sRight = cands.get('SR')
+    if (sLeft && sRight) {
+        return { kind: 'fork', leftKey: sLeft.key, leftDir: sLeft.dir, rightKey: sRight.key, rightDir: sRight.dir }
     }
-    const farExits: ModuleExit[] = []
-    const entryExits: ModuleExit[] = []
-    const pushExit = (src: string, ex: ModuleExit): void => {
-        if (src === entryKey) entryExits.push(ex)
-        else farExits.push(ex)
-    }
-    for (const vk of mod.vertexKeys) {
-        const vPt = vc.get(vk)!
-        const vC = hexToCartesian(vPt[0], vPt[1])
-        for (const nbr of spell.wireAdj.get(vk) ?? []) {
-            if (vk === entryKey && nbr === prevKey) continue
-            if (mod.vertexKeys.has(nbr)) continue
-            const nPt = vc.get(nbr)!
-            const nC = hexToCartesian(nPt[0], nPt[1])
-            pushExit(vk, {
-                kind: 'wire',
-                fromKey: vk,
-                toKey: nbr,
-                dirAngle: Math.atan2(nC.y - vC.y, nC.x - vC.x)
-            })
-        }
-        for (const other of spell.modulesByVertex.get(vk) ?? []) {
-            if (other.id === mod.id) continue
-            if (other.isDiode && vk !== other.diodeInKey) continue
-            pushExit(vk, {
-                kind: 'touch',
-                fromKey: vk,
-                toKey: vk,
-                touchModId: other.id,
-                dirAngle: Math.atan2(other.centroid.y - vC.y, other.centroid.x - vC.x)
-            })
-        }
-    }
-    const chosen = farExits.length > 0 ? farExits : entryExits
-    return [...chosen].sort((a, b) => {
-        const aPt = vc.get(a.fromKey)!
-        const bPt = vc.get(b.fromKey)!
-        const aC = hexToCartesian(aPt[0], aPt[1])
-        const bC = hexToCartesian(bPt[0], bPt[1])
-        const aPosAng = a.fromKey === entryKey ? a.dirAngle : Math.atan2(aC.y - entryC.y, aC.x - entryC.x)
-        const bPosAng = b.fromKey === entryKey ? b.dirAngle : Math.atan2(bC.y - entryC.y, bC.x - entryC.x)
-        const da = Math.abs(angleDiff(aPosAng, inAngle)) * 0.7 + Math.abs(angleDiff(a.dirAngle, inAngle)) * 0.3
-        const db = Math.abs(angleDiff(bPosAng, inAngle)) * 0.7 + Math.abs(angleDiff(b.dirAngle, inAngle)) * 0.3
-        return da - db
-    })
-}
-function bfsDistances(adj: Map<string, string[]>, start: string): Map<string, number> {
-    const dist = new Map<string, number>()
-    dist.set(start, 0)
-    const q: string[] = [start]
-    while (q.length > 0) {
-        const u = q.shift()!
-        const du = dist.get(u)!
-        for (const v of adj.get(u) ?? []) {
-            if (!dist.has(v)) {
-                dist.set(v, du + 1)
-                q.push(v)
-            }
-        }
-    }
-    return dist
-}
-function findFarthestVertex(mod: CompiledModule, entryKey: string, vertexCoords: Map<string, HexPoint>): string {
-    const dMap = bfsDistances(mod.adj, entryKey)
-    const ePt = vertexCoords.get(entryKey)!
-    const eC = hexToCartesian(ePt[0], ePt[1])
-    let best = entryKey
-    let bestScore = -1
-    for (const vk of mod.vertexKeys) {
-        if (vk === entryKey) continue
-        const gd = dMap.get(vk) ?? 0
-        const p = vertexCoords.get(vk)!
-        const c = hexToCartesian(p[0], p[1])
-        const cd = Math.hypot(c.x - eC.x, c.y - eC.y)
-        const sc = gd * 10 + cd
-        if (sc > bestScore) {
-            bestScore = sc
-            best = vk
-        }
-    }
-    return best
-}
-function findShortestPath(adj: Map<string, string[]>, start: string, target: string): string[] {
-    if (start === target) return [start]
-    const prev = new Map<string, string | null>()
-    prev.set(start, null)
-    const q: string[] = [start]
-    while (q.length > 0) {
-        const u = q.shift()!
-        if (u === target) break
-        for (const v of adj.get(u) ?? []) {
-            if (!prev.has(v)) {
-                prev.set(v, u)
-                q.push(v)
-            }
-        }
-    }
-    if (!prev.has(target)) return [start]
-    const path: string[] = []
-    let cur: string | null = target
-    while (cur !== null) {
-        path.push(cur)
-        cur = prev.get(cur) ?? null
-    }
-    path.reverse()
-    return path
-}
-interface FloodEdge {
-    from: HexPoint
-    to: HexPoint
-    startTime: number
-    endTime: number
-}
-function buildFloodSchedule(mod: CompiledModule, entryKey: string, exitKey: string, vertexCoords: Map<string, HexPoint>): { edges: FloodEdge[]; duration: number } {
-    if (entryKey === exitKey) {
-        if (mod.cycle.length >= 4) {
-            const verts = mod.cycle.slice(0, mod.cycle.length - 1)
-            let idx = 0
-            for (let i = 0; i < verts.length; i++) {
-                if (hexKey(verts[i][0], verts[i][1]) === entryKey) {
-                    idx = i
-                    break
-                }
-            }
-            const edges: FloodEdge[] = []
-            for (let i = 0; i < verts.length; i++) {
-                edges.push({
-                    from: verts[(idx + i) % verts.length],
-                    to: verts[(idx + i + 1) % verts.length],
-                    startTime: i,
-                    endTime: i + 1
-                })
-            }
-            return { edges, duration: verts.length }
-        }
-        const far = findFarthestVertex(mod, entryKey, vertexCoords)
-        if (far !== entryKey) {
-            return buildFloodSchedule(mod, entryKey, far, vertexCoords)
-        }
-        return { edges: [], duration: 0.5 }
-    }
-    const path = findShortestPath(mod.adj, entryKey, exitKey)
-    const edges: FloodEdge[] = []
-    for (let i = 0; i < path.length - 1; i++) {
-        edges.push({
-            from: vertexCoords.get(path[i])!,
-            to: vertexCoords.get(path[i + 1])!,
-            startTime: i,
-            endTime: i + 1
-        })
-    }
-    return { edges, duration: Math.max(1, edges.length) }
+    if (sLeft) return { kind: 'turn', nextKey: sLeft.key, nextDir: sLeft.dir, turnCode: 'SL' }
+    if (sRight) return { kind: 'turn', nextKey: sRight.key, nextDir: sRight.dir, turnCode: 'SR' }
+    return { kind: 'dead' }
 }
 export function compileSpell(spell: SpellData): CompiledSpell {
     const edgeMap = new Map<string, HexEdge>()
     const vertexCoords = new Map<string, HexPoint>()
+    const adj = new Map<string, string[]>()
     for (const raw of spell.edges) {
         if (hexDir(raw[0], raw[1]) === -1) continue
         const e = canonicalEdge(raw[0], raw[1])
-        const k = edgeKey(e[0], e[1])
-        edgeMap.set(k, e)
-        vertexCoords.set(hexKey(e[0][0], e[0][1]), e[0])
-        vertexCoords.set(hexKey(e[1][0], e[1][1]), e[1])
+        const ek = edgeKey(e[0], e[1])
+        if (edgeMap.has(ek)) continue
+        edgeMap.set(ek, e)
+        const ak = hexKey(e[0][0], e[0][1])
+        const bk = hexKey(e[1][0], e[1][1])
+        vertexCoords.set(ak, e[0])
+        vertexCoords.set(bk, e[1])
+        if (!adj.has(ak)) adj.set(ak, [])
+        if (!adj.has(bk)) adj.set(bk, [])
+        adj.get(ak)!.push(bk)
+        adj.get(bk)!.push(ak)
     }
     const edgeSet = new Set(edgeMap.keys())
-    const usedModuleEdges = new Set<string>()
-    const modules: CompiledModule[] = []
-    const moduleMap = new Map<string, CompiledModule>()
-    const modulesByVertex = new Map<string, CompiledModule[]>()
     const allVerts = Array.from(vertexCoords.values()).sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1]))
-    const registerModule = (glyph: GlyphId, size: number, edges: HexEdge[], cycle: HexPoint[], diodeInKey: string | null = null, diodeOutKey: string | null = null): boolean => {
-        const eKeys = new Set<string>()
-        const vKeys = new Set<string>()
-        const uniqueVerts: HexPoint[] = []
-        for (const [a, b] of edges) {
-            const ek = edgeKey(a, b)
-            if (!edgeSet.has(ek) || usedModuleEdges.has(ek)) return false
-            eKeys.add(ek)
-            for (const p of [a, b]) {
-                const pk = hexKey(p[0], p[1])
-                if (!vKeys.has(pk)) {
-                    vKeys.add(pk)
-                    uniqueVerts.push(p)
-                }
-            }
-        }
-        for (let i = 0; i < uniqueVerts.length; i++) {
-            for (let j = i + 1; j < uniqueVerts.length; j++) {
-                if (hexDir(uniqueVerts[i], uniqueVerts[j]) !== -1) {
-                    const ek = edgeKey(uniqueVerts[i], uniqueVerts[j])
-                    if (edgeSet.has(ek) && !usedModuleEdges.has(ek) && !eKeys.has(ek)) {
-                        return false
-                    }
-                }
-            }
-        }
-        for (const ek of eKeys) usedModuleEdges.add(ek)
-        const def = GLYPH_MAP[glyph]
-        const mod: CompiledModule = {
-            id: `m${modules.length}`,
-            glyph,
-            category: def.category,
-            isEntity: def.category === 'entity',
-            isPhysics: def.category === 'physics',
-            isSensor: def.category === 'sensor',
-            isGate: Boolean(def.isGate),
-            isDiode: Boolean(def.isDiode),
-            diodeInKey,
-            diodeOutKey,
-            isHollow: def.isHollowForm,
-            size,
-            cycle: cycle.length >= 4 ? cycle : extractOuterCycle(edges, vertexCoords),
-            edges,
-            edgeKeys: eKeys,
-            vertexKeys: vKeys,
-            adj: buildAdj(edges),
-            centroid: computeCentroid(uniqueVerts),
-            reachable: false
-        }
-        modules.push(mod)
-        moduleMap.set(mod.id, mod)
-        for (const vk of vKeys) {
-            if (!modulesByVertex.has(vk)) modulesByVertex.set(vk, [])
-            modulesByVertex.get(vk)!.push(mod)
-        }
-        return true
-    }
-    for (const { def, templates } of CHORDED_TEMPLATES) {
-        for (const anchor of allVerts) {
-            for (const tpl of templates) {
-                const mappedEdges: HexEdge[] = []
-                let ok = true
-                for (const [a, b] of tpl.edges) {
-                    const pa: HexPoint = [anchor[0] + a[0], anchor[1] + a[1]]
-                    const pb: HexPoint = [anchor[0] + b[0], anchor[1] + b[1]]
-                    const ek = edgeKey(pa, pb)
-                    if (!edgeSet.has(ek) || usedModuleEdges.has(ek)) {
-                        ok = false
-                        break
-                    }
-                    mappedEdges.push(canonicalEdge(pa, pb))
-                }
-                if (ok) {
-                    const inKey = tpl.inPt ? hexKey(anchor[0] + tpl.inPt[0], anchor[1] + tpl.inPt[1]) : null
-                    const outKey = tpl.outPt ? hexKey(anchor[0] + tpl.outPt[0], anchor[1] + tpl.outPt[1]) : null
-                    registerModule(def.id, 1, mappedEdges, [], inKey, outKey)
-                }
-            }
-        }
-    }
-    const traceHollow = (start: HexPoint, legs: Array<[number, number]>): { edges: HexEdge[]; cycle: HexPoint[] } | null => {
-        const cycle: HexPoint[] = [start]
-        const visited = new Set<string>([hexKey(start[0], start[1])])
-        const edges: HexEdge[] = []
-        const localEdges = new Set<string>()
-        let cur = start
-        for (let li = 0; li < legs.length; li++) {
-            const [dir, len] = legs[li]
-            for (let s = 0; s < len; s++) {
-                const nxt = stepHex(cur, dir)
-                const ek = edgeKey(cur, nxt)
-                if (!edgeSet.has(ek) || usedModuleEdges.has(ek) || localEdges.has(ek)) return null
-                localEdges.add(ek)
-                edges.push(canonicalEdge(cur, nxt))
-                const isFinal = li === legs.length - 1 && s === len - 1
-                const nk = hexKey(nxt[0], nxt[1])
-                if (isFinal) {
-                    if (nxt[0] !== start[0] || nxt[1] !== start[1]) return null
-                } else {
-                    if (visited.has(nk)) return null
-                    visited.add(nk)
-                }
-                cycle.push(nxt)
-                cur = nxt
-            }
-        }
-        return { edges, cycle }
-    }
-    for (const sz of [3, 2, 1]) {
-        for (const v of allVerts) {
-            for (let d = 0; d < 6; d++) {
-                const legs: Array<[number, number]> = []
-                for (let k = 0; k < 6; k++) legs.push([(d + k) % 6, sz])
-                const res = traceHollow(v, legs)
-                if (res) registerModule('ENT_RELEASE', sz, res.edges, res.cycle)
-            }
-        }
-    }
-    for (const v of allVerts) {
-        for (let d = 0; d < 6; d++) {
-            for (const flip of [1, -1]) {
-                const legs: Array<[number, number]> = [
-                    [d, 1],
-                    [(d + flip + 6) % 6, 1],
-                    [(d + flip * 2 + 6) % 6, 1],
-                    [(d + flip * 4 + 6) % 6, 1],
-                    [(d + flip * 3 + 6) % 6, 1],
-                    [(d + flip * 5 + 6) % 6, 1]
-                ]
-                const res = traceHollow(v, legs)
-                if (res) registerModule('PHY_FORCE', 1, res.edges, res.cycle)
-            }
-        }
-    }
-    for (const sz of [2, 1]) {
-        for (const v of allVerts) {
-            for (let d = 0; d < 6; d++) {
-                for (const flip of [1, -1]) {
-                    const legs: Array<[number, number]> = [
-                        [d, 2 * sz],
-                        [(d + flip * 2 + 6) % 6, sz],
-                        [(d + flip * 3 + 6) % 6, sz],
-                        [(d + flip * 4 + 6) % 6, sz]
-                    ]
-                    const res = traceHollow(v, legs)
-                    if (res) registerModule('ENT_FOCUS', sz, res.edges, res.cycle)
-                }
-            }
-        }
-    }
-    for (const sz of [2, 1]) {
-        for (const v of allVerts) {
-            for (let d = 0; d < 6; d++) {
-                const res = traceHollow(v, [[d, sz], [(d + 1) % 6, sz], [(d + 3) % 6, sz], [(d + 4) % 6, sz]])
-                if (res) registerModule('ENT_HOME', sz, res.edges, res.cycle)
-            }
-        }
-    }
-    for (const sz of [3, 2, 1]) {
-        for (const v of allVerts) {
-            for (let d = 0; d < 6; d++) {
-                const res = traceHollow(v, [[d, sz], [(d + 2) % 6, sz], [(d + 4) % 6, sz]])
-                if (res) registerModule('ENT_CORE', sz, res.edges, res.cycle)
-            }
-        }
-    }
-    const wireAdj = new Map<string, string[]>()
     const wireList: CompiledWire[] = []
     const wireMap = new Map<string, CompiledWire>()
     for (const [ek, e] of edgeMap) {
-        if (usedModuleEdges.has(ek)) continue
-        const aKey = hexKey(e[0][0], e[0][1])
-        const bKey = hexKey(e[1][0], e[1][1])
-        if (!wireAdj.has(aKey)) wireAdj.set(aKey, [])
-        if (!wireAdj.has(bKey)) wireAdj.set(bKey, [])
-        wireAdj.get(aKey)!.push(bKey)
-        wireAdj.get(bKey)!.push(aKey)
         const w: CompiledWire = {
             key: ek,
             a: e[0],
             b: e[1],
-            aKey,
-            bKey,
+            aKey: hexKey(e[0][0], e[0][1]),
+            bKey: hexKey(e[1][0], e[1][1]),
             reachable: false,
-            flowDir: 0,
-            isDashed: false
+            isRightBranch: false
         }
         wireList.push(w)
         wireMap.set(ek, w)
     }
-    const startKeyCandidate = spell.start ? hexKey(spell.start[0], spell.start[1]) : null
-    const startKey = startKeyCandidate && vertexCoords.has(startKeyCandidate) ? startKeyCandidate : (allVerts[0] ? hexKey(allVerts[0][0], allVerts[0][1]) : null)
-    const compiled: CompiledSpell = {
-        startKey,
-        modules,
-        moduleMap,
-        modulesByVertex,
-        wires: wireList,
-        wireAdj,
-        vertexCoords,
-        edgeSet,
-        hasLoop: false,
-        inkCost: 0
-    }
+    const startCand = spell.start ? hexKey(spell.start[0], spell.start[1]) : null
+    const startKey = startCand && vertexCoords.has(startCand) ? startCand : (allVerts[0] ? hexKey(allVerts[0][0], allVerts[0][1]) : null)
+    const prefDir = ((spell.startDir ?? 0) % 6 + 6) % 6
+    const motifs: CompiledMotif[] = []
+    const motifSet = new Set<string>()
+    const forks: CompiledFork[] = []
+    const forkSet = new Set<string>()
+    let resolvedStartDir = prefDir
+    let startNextPt: HexPoint | null = null
+    let hasLoop = false
     if (startKey) {
-        const visited = new Set<string>()
-        const mainGraph = new Map<string, Set<string>>()
-        const makeSid = (v: string, prev: string | null, inMod: string | null): string => `${v}|${prev ?? ''}|${inMod ?? ''}`
-        const addMainEdge = (u: string, v: string): void => {
-            if (!mainGraph.has(u)) mainGraph.set(u, new Set())
-            mainGraph.get(u)!.add(v)
-        }
-        const queue: Array<{ v: string; prev: string | null; inMod: string | null }> = [{ v: startKey, prev: null, inMod: null }]
-        const orderWireNbrs = (vk: string, prev: string | null, nbrs: string[]): string[] => {
-            if (nbrs.length <= 1) return nbrs
-            const uc = hexToCartesian(vertexCoords.get(vk)![0], vertexCoords.get(vk)![1])
-            let refAngle = 0
-            if (prev && vertexCoords.has(prev)) {
-                const pc = hexToCartesian(vertexCoords.get(prev)![0], vertexCoords.get(prev)![1])
-                refAngle = Math.atan2(uc.y - pc.y, uc.x - pc.x)
+        const first = pickStartEdge(adj, vertexCoords, startKey, prefDir)
+        if (first) {
+            resolvedStartDir = first.dir
+            startNextPt = vertexCoords.get(first.nextKey) ?? null
+            const firstEk = edgeKey(vertexCoords.get(startKey)!, vertexCoords.get(first.nextKey)!)
+            const firstWire = wireMap.get(firstEk)
+            if (firstWire) firstWire.reachable = true
+            interface TraceNode {
+                vk: string
+                dir: number
+                turns: TurnCode[]
+                points: HexPoint[]
+                edges: HexEdge[]
+                edgeKeys: string[]
             }
-            return [...nbrs].sort((x, y) => {
-                const xc = hexToCartesian(vertexCoords.get(x)![0], vertexCoords.get(x)![1])
-                const yc = hexToCartesian(vertexCoords.get(y)![0], vertexCoords.get(y)![1])
-                const ax = Math.abs(angleDiff(Math.atan2(xc.y - uc.y, xc.x - uc.x), refAngle))
-                const ay = Math.abs(angleDiff(Math.atan2(yc.y - uc.y, yc.x - uc.x), refAngle))
-                return ax - ay
-            })
-        }
-        while (queue.length > 0) {
-            const cur = queue.shift()!
-            const sid = makeSid(cur.v, cur.prev, cur.inMod)
-            if (visited.has(sid)) continue
-            visited.add(sid)
-            const modsHere = (modulesByVertex.get(cur.v) ?? []).filter((m) => m.id !== cur.inMod && !(m.isDiode && cur.v !== m.diodeInKey))
-            if (modsHere.length > 0) {
-                const m = modsHere[0]
-                m.reachable = true
-                const exits = collectModuleExits(compiled, m, cur.v, cur.prev)
-                const takeCount = m.isGate ? Math.min(2, exits.length) : Math.min(1, exits.length)
-                for (let i = 0; i < takeCount; i++) {
-                    const ex = exits[i]
-                    if (ex.kind === 'wire') {
-                        const ek = edgeKey(vertexCoords.get(ex.fromKey)!, vertexCoords.get(ex.toKey)!)
-                        const w = wireMap.get(ek)
-                        if (w) {
-                            w.reachable = true
-                            if (w.flowDir === 0) w.flowDir = w.aKey === ex.fromKey ? 1 : -1
-                            if (m.isGate && i === 1) w.isDashed = true
-                        }
-                        const nsid = makeSid(ex.toKey, ex.fromKey, null)
-                        addMainEdge(sid, nsid)
-                        queue.push({ v: ex.toKey, prev: ex.fromKey, inMod: null })
-                    } else {
-                        const nsid = makeSid(ex.fromKey, cur.v, m.id)
-                        addMainEdge(sid, nsid)
-                        queue.push({ v: ex.fromKey, prev: cur.v, inMod: m.id })
+            const makeSid = (vk: string, dir: number, turns: TurnCode[]): string => `${vk}|${dir}|${turns.length > 3 ? 'X' : turns.join('-')}`
+            const visited = new Set<string>()
+            const graph = new Map<string, Set<string>>()
+            const addGraphEdge = (u: string, v: string): void => {
+                if (!graph.has(u)) graph.set(u, new Set())
+                graph.get(u)!.add(v)
+            }
+            const recordMotif = (node: TraceNode): void => {
+                if (node.turns.length === 0 || node.turns.length > 3) return
+                const gid = TURN_GLYPH_MAP[node.turns.join('-')]
+                if (!gid) return
+                const id = makeMotifId(gid, node.edgeKeys)
+                if (motifSet.has(id)) return
+                motifSet.add(id)
+                motifs.push({
+                    id,
+                    glyph: gid,
+                    category: GLYPH_MAP[gid].category,
+                    points: [...node.points],
+                    edges: [...node.edges],
+                    edgeKeys: new Set(node.edgeKeys),
+                    centroid: computeCentroid(node.points),
+                    triggerPt: vertexCoords.get(node.vk)!
+                })
+            }
+            const queue: TraceNode[] = [{
+                vk: first.nextKey,
+                dir: first.dir,
+                turns: [],
+                points: [],
+                edges: [],
+                edgeKeys: []
+            }]
+            let guard = 0
+            while (queue.length > 0 && guard < 2400) {
+                guard++
+                const cur = queue.shift()!
+                const sid = makeSid(cur.vk, cur.dir, cur.turns)
+                if (visited.has(sid)) continue
+                visited.add(sid)
+                const dec = decideRoute(adj, vertexCoords, cur.vk, cur.dir)
+                const curPt = vertexCoords.get(cur.vk)!
+                if (dec.kind === 'dead') {
+                    recordMotif(cur)
+                    continue
+                }
+                if (dec.kind === 'straight') {
+                    recordMotif(cur)
+                    const nPt = vertexCoords.get(dec.nextKey!)!
+                    const ek = edgeKey(curPt, nPt)
+                    const w = wireMap.get(ek)
+                    if (w) w.reachable = true
+                    const nextNode: TraceNode = { vk: dec.nextKey!, dir: dec.nextDir!, turns: [], points: [], edges: [], edgeKeys: [] }
+                    addGraphEdge(sid, makeSid(nextNode.vk, nextNode.dir, nextNode.turns))
+                    queue.push(nextNode)
+                    continue
+                }
+                if (dec.kind === 'fork') {
+                    recordMotif(cur)
+                    const lPt = vertexCoords.get(dec.leftKey!)!
+                    const rPt = vertexCoords.get(dec.rightKey!)!
+                    const lEk = edgeKey(curPt, lPt)
+                    const rEk = edgeKey(curPt, rPt)
+                    const lw = wireMap.get(lEk)
+                    const rw = wireMap.get(rEk)
+                    if (lw) lw.reachable = true
+                    if (rw) {
+                        rw.reachable = true
+                        rw.isRightBranch = true
                     }
+                    if (!forkSet.has(cur.vk)) {
+                        forkSet.add(cur.vk)
+                        forks.push({ vertexKey: cur.vk, pt: curPt, leftEdgeKey: lEk, rightEdgeKey: rEk })
+                    }
+                    const leftNode: TraceNode = { vk: dec.leftKey!, dir: dec.leftDir!, turns: [], points: [], edges: [], edgeKeys: [] }
+                    const rightNode: TraceNode = { vk: dec.rightKey!, dir: dec.rightDir!, turns: [], points: [], edges: [], edgeKeys: [] }
+                    addGraphEdge(sid, makeSid(leftNode.vk, leftNode.dir, leftNode.turns))
+                    addGraphEdge(sid, makeSid(rightNode.vk, rightNode.dir, rightNode.turns))
+                    queue.push(leftNode, rightNode)
+                    continue
                 }
-                continue
-            }
-            const rawNbrs = (wireAdj.get(cur.v) ?? []).filter((n) => n !== cur.prev)
-            const chosen = orderWireNbrs(cur.v, cur.prev, rawNbrs)
-            if (chosen.length > 0) {
-                const nxt = chosen[0]
-                const ek = edgeKey(vertexCoords.get(cur.v)!, vertexCoords.get(nxt)!)
+                const nPt = vertexCoords.get(dec.nextKey!)!
+                const edge = canonicalEdge(curPt, nPt)
+                const ek = edgeKey(curPt, nPt)
                 const w = wireMap.get(ek)
-                if (w) {
-                    w.reachable = true
-                    if (w.flowDir === 0) w.flowDir = w.aKey === cur.v ? 1 : -1
+                if (w) w.reachable = true
+                const nextTurns = cur.turns.length < 4 ? [...cur.turns, dec.turnCode!] : cur.turns
+                const nextPoints = cur.points.length === 0 ? [curPt, nPt] : [...cur.points, nPt]
+                const nextEdges = [...cur.edges, edge]
+                const nextEdgeKeys = [...cur.edgeKeys, ek]
+                const nextNode: TraceNode = {
+                    vk: dec.nextKey!,
+                    dir: dec.nextDir!,
+                    turns: nextTurns,
+                    points: nextPoints,
+                    edges: nextEdges,
+                    edgeKeys: nextEdgeKeys
                 }
-                const nsid = makeSid(nxt, cur.v, null)
-                addMainEdge(sid, nsid)
-                queue.push({ v: nxt, prev: cur.v, inMod: null })
+                addGraphEdge(sid, makeSid(nextNode.vk, nextNode.dir, nextNode.turns))
+                queue.push(nextNode)
             }
-        }
-        const color = new Map<string, number>()
-        const dfsLoop = (u: string): boolean => {
-            color.set(u, 1)
-            for (const v of mainGraph.get(u) ?? []) {
-                const c = color.get(v) ?? 0
-                if (c === 1) return true
-                if (c === 0 && dfsLoop(v)) return true
+            const color = new Map<string, number>()
+            const dfs = (u: string): boolean => {
+                color.set(u, 1)
+                for (const v of graph.get(u) ?? []) {
+                    const c = color.get(v) ?? 0
+                    if (c === 1) return true
+                    if (c === 0 && dfs(v)) return true
+                }
+                color.set(u, 2)
+                return false
             }
-            color.set(u, 2)
-            return false
-        }
-        for (const u of mainGraph.keys()) {
-            if ((color.get(u) ?? 0) === 0 && dfsLoop(u)) {
-                compiled.hasLoop = true
-                break
+            for (const u of graph.keys()) {
+                if ((color.get(u) ?? 0) === 0 && dfs(u)) {
+                    hasLoop = true
+                    break
+                }
             }
         }
     }
     let inkCost = 0
-    for (const m of modules) {
-        if (m.reachable) inkCost += GLYPH_MAP[m.glyph].ink * m.size
-    }
+    for (const m of motifs) inkCost += GLYPH_MAP[m.glyph].ink
     for (const w of wireList) {
         if (w.reachable) inkCost += 2
     }
-    compiled.inkCost = inkCost
-    return compiled
+    return {
+        startKey,
+        startDir: resolvedStartDir,
+        startNextPt,
+        motifs,
+        forks,
+        wires: wireList,
+        adj,
+        vertexCoords,
+        edgeSet,
+        hasLoop,
+        inkCost
+    }
 }
 export function hasSpellLoop(spell: CompiledSpell): boolean {
     return spell.hasLoop
@@ -815,20 +498,21 @@ export class PreviewWorldBridge implements WorldBridge {
         return 0
     }
 }
-type FloodDone =
-    | { kind: 'wireArrive'; vk: string; prevKey: string }
-    | { kind: 'modDone'; modId: string; entryKey: string; prevKey: string | null; nextExit: ModuleExit | null }
-interface ActiveFlood {
-    edges: FloodEdge[]
-    elapsed: number
-    duration: number
-    onDone: FloodDone
+interface ActiveStep {
+    fromKey: string
+    toKey: string
+    fromPt: HexPoint
+    toPt: HexPoint
+    dir: number
+    progress: number
 }
-interface PendingModuleEntry {
-    modId: string
-    vk: string
-    prevKey: string | null
+interface PendingCommit {
+    glyph: GlyphId
+    motifId: string
+    pt: HexPoint
     manaNeed: number
+    vk: string
+    dir: number
 }
 export class SpellThread {
     slot: SlotKey
@@ -843,9 +527,12 @@ export class SpellThread {
     mem: Map<number, number>
     lastAction: LastActionLog | null
     executedGlyphs: Set<GlyphId>
+    usedFork: boolean
     private initialized: boolean
-    private activeFlood: ActiveFlood | null
-    private pendingEntry: PendingModuleEntry | null
+    private activeStep: ActiveStep | null
+    private pendingCommit: PendingCommit | null
+    private turnBuf: TurnCode[]
+    private turnEdgeKeys: string[]
     constructor(slot: SlotKey, spell: CompiledSpell, edgesPerSec = 18) {
         this.slot = slot
         this.spell = spell
@@ -858,37 +545,42 @@ export class SpellThread {
         this.mem = new Map()
         this.lastAction = null
         this.executedGlyphs = new Set()
+        this.usedFork = false
         this.initialized = false
-        this.activeFlood = null
-        this.pendingEntry = null
-        this.active = Boolean(spell.startKey && spell.vertexCoords.has(spell.startKey))
+        this.activeStep = null
+        this.pendingCommit = null
+        this.turnBuf = []
+        this.turnEdgeKeys = []
+        this.active = Boolean(spell.startKey && spell.startNextPt)
     }
     getSparkStates(): SparkVisual[] {
         if (!this.active) return []
-        if (this.pendingEntry) {
-            const pt = this.spell.vertexCoords.get(this.pendingEntry.vk)
-            if (!pt) return []
-            return [{ from: pt, to: pt, progress: 0.5 }]
+        if (this.pendingCommit) {
+            return [{ from: this.pendingCommit.pt, to: this.pendingCommit.pt, progress: 0.5 }]
         }
-        if (!this.activeFlood) return []
-        const fl = this.activeFlood
-        for (const e of fl.edges) {
-            if (fl.elapsed >= e.startTime && fl.elapsed <= e.endTime) {
-                const span = Math.max(0.001, e.endTime - e.startTime)
-                return [{
-                    from: e.from,
-                    to: e.to,
-                    progress: Math.min(1, Math.max(0, (fl.elapsed - e.startTime) / span))
-                }]
-            }
-        }
-        return []
+        if (!this.activeStep) return []
+        return [{
+            from: this.activeStep.fromPt,
+            to: this.activeStep.toPt,
+            progress: Math.min(1, Math.max(0, this.activeStep.progress))
+        }]
     }
-    init(bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
+    init(_bridge: WorldBridge, _onPulse?: (id: string, pt: HexPoint) => void): void {
         if (this.initialized || !this.active || !this.spell.startKey) return
         this.initialized = true
-        this.arriveAtVertex(this.spell.startKey, null, null, bridge, onPulse)
-        if (!this.activeFlood && !this.pendingEntry) this.active = false
+        const first = pickStartEdge(this.spell.adj, this.spell.vertexCoords, this.spell.startKey, this.spell.startDir)
+        if (!first) {
+            this.active = false
+            return
+        }
+        this.activeStep = {
+            fromKey: this.spell.startKey,
+            toKey: first.nextKey,
+            fromPt: this.spell.vertexCoords.get(this.spell.startKey)!,
+            toPt: this.spell.vertexCoords.get(first.nextKey)!,
+            dir: first.dir,
+            progress: 0
+        }
     }
     step(dt: number, bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
         if (!this.active) return
@@ -897,34 +589,30 @@ export class SpellThread {
             this.init(bridge, onPulse)
             if (!this.active) return
         }
-        if (this.pendingEntry) {
-            if (this.mana < this.pendingEntry.manaNeed) return
-            const pend = this.pendingEntry
-            this.pendingEntry = null
-            const mod = this.spell.moduleMap.get(pend.modId)
-            if (!mod) {
-                this.active = false
-                return
-            }
+        if (this.pendingCommit) {
+            if (this.mana < this.pendingCommit.manaNeed) return
+            const pend = this.pendingCommit
+            this.pendingCommit = null
             this.mana = Math.max(0, this.mana - pend.manaNeed)
-            this.beginModuleFlood(mod, pend.vk, pend.prevKey, bridge, onPulse)
+            this.executeGlyph(pend.glyph, pend.motifId, pend.pt, bridge, onPulse)
+            this.advanceFromVertex(pend.vk, pend.dir, bridge, onPulse)
+            if (!this.active) return
         }
         let rem = dt * this.edgesPerSec
         let guard = 0
-        while (this.active && this.activeFlood && !this.pendingEntry && rem > 0 && guard < 16) {
+        while (this.active && this.activeStep && !this.pendingCommit && rem > 0 && guard < 24) {
             guard++
-            const need = this.activeFlood.duration - this.activeFlood.elapsed
+            const need = 1 - this.activeStep.progress
             if (rem >= need) {
                 rem -= need
-                const done = this.activeFlood.onDone
-                this.activeFlood = null
-                this.handleDone(done, bridge, onPulse)
+                const finished = this.activeStep
+                this.activeStep = null
+                this.arriveAtVertex(finished.toKey, finished.dir, bridge, onPulse)
             } else {
-                this.activeFlood.elapsed += rem
+                this.activeStep.progress += rem
                 rem = 0
             }
         }
-        if (!this.activeFlood && !this.pendingEntry) this.active = false
     }
     stepOnce(bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
         if (!this.active) return
@@ -933,135 +621,117 @@ export class SpellThread {
             this.init(bridge, onPulse)
             return
         }
-        if (this.pendingEntry) {
-            const pend = this.pendingEntry
-            this.pendingEntry = null
-            const mod = this.spell.moduleMap.get(pend.modId)
-            if (!mod) {
-                this.active = false
-                return
-            }
-            this.beginModuleFlood(mod, pend.vk, pend.prevKey, bridge, onPulse)
+        if (this.pendingCommit) {
+            const pend = this.pendingCommit
+            this.pendingCommit = null
+            this.executeGlyph(pend.glyph, pend.motifId, pend.pt, bridge, onPulse)
+            this.advanceFromVertex(pend.vk, pend.dir, bridge, onPulse)
             return
         }
-        if (!this.activeFlood) {
+        if (!this.activeStep) {
             this.active = false
             return
         }
-        const done = this.activeFlood.onDone
-        this.activeFlood = null
-        this.handleDone(done, bridge, onPulse)
-        if (!this.activeFlood && !this.pendingEntry) this.active = false
+        const finished = this.activeStep
+        this.activeStep = null
+        this.arriveAtVertex(finished.toKey, finished.dir, bridge, onPulse)
     }
-    private handleDone(done: FloodDone, bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
-        if (done.kind === 'wireArrive') {
-            this.arriveAtVertex(done.vk, done.prevKey, null, bridge, onPulse)
-            return
-        }
-        const mod = this.spell.moduleMap.get(done.modId)
-        if (!mod) {
-            this.active = false
-            return
-        }
-        if (!mod.isGate && !mod.isDiode) {
-            this.executeModule(mod, bridge, onPulse)
-        }
-        if (!done.nextExit) {
-            this.active = false
-            return
-        }
-        const ex = done.nextExit
-        if (ex.kind === 'wire') {
-            this.activeFlood = {
-                edges: [{
-                    from: this.spell.vertexCoords.get(ex.fromKey)!,
-                    to: this.spell.vertexCoords.get(ex.toKey)!,
-                    startTime: 0,
-                    endTime: 1
-                }],
-                elapsed: 0,
-                duration: 1,
-                onDone: { kind: 'wireArrive', vk: ex.toKey, prevKey: ex.fromKey }
-            }
-        } else {
-            this.arriveAtVertex(ex.fromKey, done.entryKey, mod.id, bridge, onPulse)
+    private resolvePendingMotif(vk: string): { glyph: GlyphId; motifId: string; pt: HexPoint } | null {
+        if (this.turnBuf.length === 0) return null
+        const key = this.turnBuf.length <= 3 ? this.turnBuf.join('-') : ''
+        const gid = key ? TURN_GLYPH_MAP[key] : undefined
+        const eKeys = [...this.turnEdgeKeys]
+        this.turnBuf = []
+        this.turnEdgeKeys = []
+        if (!gid) return null
+        return {
+            glyph: gid,
+            motifId: makeMotifId(gid, eKeys),
+            pt: this.spell.vertexCoords.get(vk)!
         }
     }
-    private arriveAtVertex(vk: string, prevKey: string | null, fromModId: string | null, bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
-        const modsHere = (this.spell.modulesByVertex.get(vk) ?? []).filter((m) => m.id !== fromModId && !(m.isDiode && vk !== m.diodeInKey))
-        if (modsHere.length > 0) {
-            const mod = modsHere[0]
-            const cost = Math.min(this.maxMana, GLYPH_MAP[mod.glyph].manaCost * mod.size)
-            if (cost > 0 && this.mana < cost) {
-                this.pendingEntry = { modId: mod.id, vk, prevKey, manaNeed: cost }
-                return
+    private arriveAtVertex(vk: string, dir: number, bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
+        const dec = decideRoute(this.spell.adj, this.spell.vertexCoords, vk, dir)
+        if (dec.kind === 'dead' || dec.kind === 'straight' || dec.kind === 'fork') {
+            const pending = this.resolvePendingMotif(vk)
+            if (pending) {
+                const cost = Math.min(this.maxMana, GLYPH_MAP[pending.glyph].manaCost)
+                if (cost > 0 && this.mana < cost) {
+                    this.pendingCommit = {
+                        glyph: pending.glyph,
+                        motifId: pending.motifId,
+                        pt: pending.pt,
+                        manaNeed: cost,
+                        vk,
+                        dir
+                    }
+                    return
+                }
+                this.mana = Math.max(0, this.mana - cost)
+                this.executeGlyph(pending.glyph, pending.motifId, pending.pt, bridge, onPulse)
             }
-            this.mana = Math.max(0, this.mana - cost)
-            this.beginModuleFlood(mod, vk, prevKey, bridge, onPulse)
+            this.advanceFromVertex(vk, dir, bridge, onPulse)
             return
         }
-        const rawNbrs = (this.spell.wireAdj.get(vk) ?? []).filter((n) => n !== prevKey)
-        if (rawNbrs.length === 0) {
-            this.active = false
-            return
-        }
-        const uc = hexToCartesian(this.spell.vertexCoords.get(vk)![0], this.spell.vertexCoords.get(vk)![1])
-        let refAngle = 0
-        if (prevKey && this.spell.vertexCoords.has(prevKey)) {
-            const pc = hexToCartesian(this.spell.vertexCoords.get(prevKey)![0], this.spell.vertexCoords.get(prevKey)![1])
-            refAngle = Math.atan2(uc.y - pc.y, uc.x - pc.x)
-        }
-        const ordered = [...rawNbrs].sort((x, y) => {
-            const xc = hexToCartesian(this.spell.vertexCoords.get(x)![0], this.spell.vertexCoords.get(x)![1])
-            const yc = hexToCartesian(this.spell.vertexCoords.get(y)![0], this.spell.vertexCoords.get(y)![1])
-            const ax = Math.abs(angleDiff(Math.atan2(xc.y - uc.y, xc.x - uc.x), refAngle))
-            const ay = Math.abs(angleDiff(Math.atan2(yc.y - uc.y, yc.x - uc.x), refAngle))
-            return ax - ay
-        })
         const fromPt = this.spell.vertexCoords.get(vk)!
-        this.activeFlood = {
-            edges: [{ from: fromPt, to: this.spell.vertexCoords.get(ordered[0])!, startTime: 0, endTime: 1 }],
-            elapsed: 0,
-            duration: 1,
-            onDone: { kind: 'wireArrive', vk: ordered[0], prevKey: vk }
+        const toPt = this.spell.vertexCoords.get(dec.nextKey!)!
+        if (this.turnBuf.length < 4) {
+            this.turnBuf.push(dec.turnCode!)
+            this.turnEdgeKeys.push(edgeKey(fromPt, toPt))
+        }
+        this.activeStep = {
+            fromKey: vk,
+            toKey: dec.nextKey!,
+            fromPt,
+            toPt,
+            dir: dec.nextDir!,
+            progress: 0
         }
     }
-    private beginModuleFlood(mod: CompiledModule, vk: string, prevKey: string | null, _bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
-        if (mod.isDiode) {
-            if (vk !== mod.diodeInKey || !mod.diodeOutKey) {
-                this.active = false
-                return
+    private advanceFromVertex(vk: string, dir: number, _bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
+        const dec = decideRoute(this.spell.adj, this.spell.vertexCoords, vk, dir)
+        if (dec.kind === 'dead') {
+            this.active = false
+            return
+        }
+        const fromPt = this.spell.vertexCoords.get(vk)!
+        if (dec.kind === 'fork') {
+            this.usedFork = true
+            if (onPulse) onPulse(`fork:${vk}`, fromPt)
+            const val = this.stack.length > 0 ? this.stack.pop()! : 0
+            const nextKey = val > 0 ? dec.leftKey! : dec.rightKey!
+            const nextDir = val > 0 ? dec.leftDir! : dec.rightDir!
+            this.activeStep = {
+                fromKey: vk,
+                toKey: nextKey,
+                fromPt,
+                toPt: this.spell.vertexCoords.get(nextKey)!,
+                dir: nextDir,
+                progress: 0
             }
-            this.executedGlyphs.add(mod.glyph)
-            if (onPulse) onPulse(mod.id, this.spell.vertexCoords.get(vk)!)
+            return
         }
-        const exits = collectModuleExits(this.spell, mod, vk, prevKey)
-        let nextExit: ModuleExit | null = exits[0] ?? null
-        if (mod.isGate) {
-            this.executedGlyphs.add(mod.glyph)
-            const cond = this.stack.length > 0 ? this.stack.pop()! : 0
-            nextExit = cond > 0 ? (exits[0] ?? null) : (exits[1] ?? null)
-            if (onPulse) onPulse(mod.id, this.spell.vertexCoords.get(vk)!)
+        const toPt = this.spell.vertexCoords.get(dec.nextKey!)!
+        if (dec.kind === 'turn' && this.turnBuf.length < 4) {
+            this.turnBuf.push(dec.turnCode!)
+            this.turnEdgeKeys.push(edgeKey(fromPt, toPt))
         }
-        const targetExitKey = mod.isDiode && mod.diodeOutKey
-            ? mod.diodeOutKey
-            : (nextExit ? nextExit.fromKey : findFarthestVertex(mod, vk, this.spell.vertexCoords))
-        const sched = buildFloodSchedule(mod, vk, targetExitKey, this.spell.vertexCoords)
-        this.activeFlood = {
-            edges: sched.edges,
-            elapsed: 0,
-            duration: sched.duration,
-            onDone: { kind: 'modDone', modId: mod.id, entryKey: vk, prevKey, nextExit }
+        this.activeStep = {
+            fromKey: vk,
+            toKey: dec.nextKey!,
+            fromPt,
+            toPt,
+            dir: dec.nextDir!,
+            progress: 0
         }
     }
-    private executeModule(mod: CompiledModule, bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
-        const g = mod.glyph
+    private executeGlyph(g: GlyphId, motifId: string, pt: HexPoint, bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
         this.executedGlyphs.add(g)
-        if (onPulse) onPulse(mod.id, mod.edges[0][0])
+        if (onPulse) onPulse(motifId, pt)
         if (g === 'ENT_CORE') {
-            this.focusId = bridge.spawnCore(this.focusId, mod.size)
+            this.focusId = bridge.spawnCore(this.focusId, 1)
         } else if (g === 'ENT_RELEASE') {
-            this.focusId = bridge.releaseFocus(this.focusId, mod.size)
+            this.focusId = bridge.releaseFocus(this.focusId, 1)
         } else if (g === 'ENT_FOCUS') {
             const sel = this.stack.length > 0 ? this.stack.pop()! : 1
             this.focusId = bridge.selectFocus(this.focusId, sel)
@@ -1070,7 +740,7 @@ export class SpellThread {
         } else if (g === 'PHY_FORCE') {
             const hasAngle = this.stack.length > 0
             const angle = hasAngle ? this.stack.pop()! : 0
-            bridge.applyForce(this.focusId, angle, 15 * mod.size, hasAngle)
+            bridge.applyForce(this.focusId, angle, 15, hasAngle)
         } else if (g === 'PHY_HEAT') {
             const val = this.stack.length > 0 ? this.stack.pop()! : 1
             bridge.applyHeat(this.focusId, val * 45)
@@ -1133,7 +803,8 @@ export class SpellThread {
                 }
             }
         }
-        if (mod.isEntity || mod.isPhysics) {
+        const cat = GLYPH_MAP[g].category
+        if (cat === 'entity' || cat === 'physics') {
             const snap = bridge.getFocus(this.focusId)
             this.lastAction = {
                 glyph: g,
@@ -1141,7 +812,7 @@ export class SpellThread {
                 heat: Math.round(snap.heat),
                 charge: Math.round(snap.charge),
                 density: Number(snap.density.toFixed(1)),
-                size: mod.size
+                size: 1
             }
         }
     }

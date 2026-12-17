@@ -1,5 +1,5 @@
 import type { CompiledSpell, GlyphId, HexEdge, HexPoint, SparkVisual, SpellData } from './types'
-import { canonicalEdge, edgeKey, GLYPH_MAP, hexDir, hexKey, hexToCartesian, transformPreviewEdges } from './glyphs'
+import { canonicalEdge, edgeKey, GLYPH_MAP, hexDir, hexKey, hexToCartesian, transformPreviewPoints } from './glyphs'
 import { t, tGlyph } from './i18n'
 import { compileSpell } from './vm'
 export type EditorTool = 'draw' | 'pan' | 'erase' | 'start'
@@ -62,7 +62,7 @@ export class HexEditor {
         this.zoom = 1
         this.toolMode = 'draw'
         this.spaceDown = false
-        this.spell = { name: '', start: null, edges: [] }
+        this.spell = { name: '', start: null, startDir: 0, edges: [] }
         this.history = []
         this.compiled = compileSpell(this.spell)
         this.drawing = false
@@ -144,7 +144,7 @@ export class HexEditor {
     clear(): void {
         if (this.spell.edges.length === 0) return
         this.pushHistorySnapshot(this.cloneSpell(this.spell))
-        this.spell = { name: this.spell.name, start: null, edges: [] }
+        this.spell = { name: this.spell.name, start: null, startDir: 0, edges: [] }
         this.clearEffects()
         this.commitWithoutHistory()
     }
@@ -181,6 +181,7 @@ export class HexEditor {
         return {
             name: s.name,
             start: s.start ? [s.start[0], s.start[1]] : null,
+            startDir: ((s.startDir ?? 0) % 6 + 6) % 6,
             edges: s.edges.map(([a, b]) => [[a[0], a[1]], [b[0], b[1]]] as HexEdge)
         }
     }
@@ -237,7 +238,8 @@ export class HexEditor {
         return { x: e.clientX - rect.left, y: e.clientY - rect.top }
     }
     private addUniqueEdge(a: HexPoint, b: HexPoint): boolean {
-        if (hexDir(a, b) === -1) return false
+        const dir = hexDir(a, b)
+        if (dir === -1) return false
         const ek = edgeKey(a, b)
         if (this.compiled.edgeSet.has(ek)) return false
         if (!this.dragMutated && this.preDragSnapshot) {
@@ -247,6 +249,7 @@ export class HexEditor {
         this.spell.edges.push(canonicalEdge(a, b))
         if (!this.spell.start) {
             this.spell.start = [a[0], a[1]]
+            this.spell.startDir = dir
         }
         this.pulses.push({ q: b[0], r: b[1], age: 0, maxAge: 0.32 })
         this.commitWithoutHistory()
@@ -262,11 +265,13 @@ export class HexEditor {
         this.spell.edges.splice(idx, 1)
         if (this.spell.edges.length === 0) {
             this.spell.start = null
+            this.spell.startDir = 0
         } else if (this.spell.start) {
             const sk = hexKey(this.spell.start[0], this.spell.start[1])
             const stillHasStart = this.spell.edges.some(([a, b]) => hexKey(a[0], a[1]) === sk || hexKey(b[0], b[1]) === sk)
             if (!stillHasStart) {
                 this.spell.start = [this.spell.edges[0][0][0], this.spell.edges[0][0][1]]
+                this.spell.startDir = Math.max(0, hexDir(this.spell.edges[0][0], this.spell.edges[0][1]))
             }
         }
         this.clearEffects()
@@ -298,9 +303,27 @@ export class HexEditor {
     private handleStartTool(pt: HexPoint): void {
         const pk = hexKey(pt[0], pt[1])
         if (!this.compiled.vertexCoords.has(pk)) return
-        if (this.spell.start && this.spell.start[0] === pt[0] && this.spell.start[1] === pt[1]) return
+        const nbrs = this.compiled.adj.get(pk) ?? []
+        const dirs: number[] = []
+        for (const nk of nbrs) {
+            const np = this.compiled.vertexCoords.get(nk)
+            if (!np) continue
+            const d = hexDir(pt, np)
+            if (d !== -1 && !dirs.includes(d)) dirs.push(d)
+        }
+        dirs.sort((a, b) => a - b)
         this.pushHistorySnapshot(this.cloneSpell(this.spell))
-        this.spell.start = [pt[0], pt[1]]
+        if (this.spell.start && this.spell.start[0] === pt[0] && this.spell.start[1] === pt[1]) {
+            if (dirs.length > 1) {
+                const curIdx = dirs.indexOf(this.compiled.startDir)
+                this.spell.startDir = dirs[(curIdx + 1) % dirs.length]
+            } else {
+                this.spell.startDir = ((this.spell.startDir ?? 0) + 1) % 6
+            }
+        } else {
+            this.spell.start = [pt[0], pt[1]]
+            this.spell.startDir = dirs.length > 0 ? dirs[0] : 0
+        }
         this.pulses.push({ q: pt[0], r: pt[1], age: 0, maxAge: 0.42 })
         this.commitWithoutHistory()
     }
@@ -420,6 +443,19 @@ export class HexEditor {
             this.hoverHex = null
         })
     }
+    private drawArrowHead(ctx: CanvasRenderingContext2D, x: number, y: number, angle: number, size: number, color: string): void {
+        ctx.save()
+        ctx.strokeStyle = color
+        ctx.lineWidth = Math.max(1.8, 2.2 * this.zoom)
+        ctx.lineCap = 'round'
+        ctx.lineJoin = 'round'
+        ctx.beginPath()
+        ctx.moveTo(x - Math.cos(angle - 0.52) * size, y - Math.sin(angle - 0.52) * size)
+        ctx.lineTo(x, y)
+        ctx.lineTo(x - Math.cos(angle + 0.52) * size, y - Math.sin(angle + 0.52) * size)
+        ctx.stroke()
+        ctx.restore()
+    }
     private drawBadge(ctx: CanvasRenderingContext2D, sx: number, sy: number, text: string, active: boolean, accent: 'gold' | 'cyan' | 'violet'): void {
         const fontSize = Math.max(10, Math.round(11 * this.zoom))
         ctx.font = `700 ${fontSize}px "Segoe UI", "Microsoft YaHei", sans-serif`
@@ -481,27 +517,33 @@ export class HexEditor {
         ctx.lineWidth = 1.2
         ctx.stroke()
         if (this.guideGlyph) {
-            const edges = transformPreviewEdges(GLYPH_MAP[this.guideGlyph], this.guideOrigin, this.guideRot)
+            const pts = transformPreviewPoints(GLYPH_MAP[this.guideGlyph], this.guideOrigin, this.guideRot)
+            const screenPts = pts.map(([q, r]) => {
+                const w = this.hexToWorld(q, r)
+                return this.worldToScreen(w.x, w.y)
+            })
             ctx.save()
-            ctx.setLineDash([7 * this.zoom, 5 * this.zoom])
-            ctx.strokeStyle = 'rgba(245, 207, 122, 0.78)'
-            ctx.lineWidth = Math.max(2, 3 * this.zoom)
             ctx.lineCap = 'round'
-            for (const [a, b] of edges) {
-                const wa = this.hexToWorld(a[0], a[1])
-                const wb = this.hexToWorld(b[0], b[1])
-                const sa = this.worldToScreen(wa.x, wa.y)
-                const sb = this.worldToScreen(wb.x, wb.y)
+            for (let i = 1; i < screenPts.length; i++) {
+                const isLeadOrTail = i === 1 || i === screenPts.length - 1
+                ctx.setLineDash([7 * this.zoom, 5 * this.zoom])
+                ctx.strokeStyle = isLeadOrTail ? 'rgba(245, 207, 122, 0.44)' : 'rgba(245, 207, 122, 0.88)'
+                ctx.lineWidth = Math.max(1.8, (isLeadOrTail ? 2.2 : 3.4) * this.zoom)
                 ctx.beginPath()
-                ctx.moveTo(sa.x, sa.y)
-                ctx.lineTo(sb.x, sb.y)
+                ctx.moveTo(screenPts[i - 1].x, screenPts[i - 1].y)
+                ctx.lineTo(screenPts[i].x, screenPts[i].y)
                 ctx.stroke()
             }
             ctx.setLineDash([])
-            const rw = this.hexToWorld(this.guideOrigin[0], this.guideOrigin[1])
-            const rs = this.worldToScreen(rw.x, rw.y)
+            if (screenPts.length >= 2) {
+                const pPrev = screenPts[screenPts.length - 2]
+                const pEnd = screenPts[screenPts.length - 1]
+                const ang = Math.atan2(pEnd.y - pPrev.y, pEnd.x - pPrev.x)
+                this.drawArrowHead(ctx, pEnd.x, pEnd.y, ang, 9 * this.zoom, 'rgba(245, 207, 122, 0.95)')
+            }
+            const rs = screenPts[0]
             ctx.beginPath()
-            ctx.arc(rs.x, rs.y, 8 * this.zoom, 0, Math.PI * 2)
+            ctx.arc(rs.x, rs.y, 7.5 * this.zoom, 0, Math.PI * 2)
             ctx.fillStyle = 'rgba(245, 207, 122, 0.28)'
             ctx.fill()
             ctx.strokeStyle = 'rgba(245, 207, 122, 0.92)'
@@ -523,66 +565,6 @@ export class HexEditor {
             const alpha = Math.max(0, 1 - fl.age / fl.maxAge)
             flashMap.set(fl.id, Math.max(flashMap.get(fl.id) ?? 0, alpha))
         }
-        for (const mod of this.compiled.modules) {
-            const flashAlpha = flashMap.get(mod.id) ?? 0
-            const isCyan = mod.isPhysics
-            const isViolet = mod.isGate || mod.isDiode
-            const isBright = mod.isEntity
-            const polyPts = mod.cycle.length >= 4 ? mod.cycle.slice(0, mod.cycle.length - 1).map(([q, r]) => {
-                const w = this.hexToWorld(q, r)
-                return this.worldToScreen(w.x, w.y)
-            }) : []
-            ctx.save()
-            if (polyPts.length >= 3) {
-                ctx.beginPath()
-                for (let i = 0; i < polyPts.length; i++) {
-                    if (i === 0) ctx.moveTo(polyPts[i].x, polyPts[i].y)
-                    else ctx.lineTo(polyPts[i].x, polyPts[i].y)
-                }
-                ctx.closePath()
-                if (!mod.reachable) {
-                    ctx.fillStyle = 'rgba(130, 145, 175, 0.05)'
-                } else if (isCyan) {
-                    ctx.fillStyle = `rgba(110, 214, 255, ${0.12 + flashAlpha * 0.24})`
-                } else if (isViolet) {
-                    ctx.fillStyle = `rgba(198, 162, 255, ${0.12 + flashAlpha * 0.24})`
-                } else if (isBright) {
-                    ctx.fillStyle = `rgba(245, 207, 122, ${0.13 + flashAlpha * 0.24})`
-                } else {
-                    ctx.fillStyle = `rgba(232, 198, 126, ${0.07 + flashAlpha * 0.2})`
-                }
-                ctx.fill()
-            }
-            ctx.lineCap = 'round'
-            ctx.lineJoin = 'round'
-            if (mod.reachable) {
-                ctx.shadowColor = flashAlpha > 0 ? 'rgba(255, 255, 255, 0.9)' : (isCyan ? 'rgba(110, 214, 255, 0.35)' : (isViolet ? 'rgba(198, 162, 255, 0.35)' : 'rgba(245, 207, 122, 0.32)'))
-                ctx.shadowBlur = (flashAlpha > 0 ? 14 : 6) * this.zoom
-                ctx.strokeStyle = flashAlpha > 0 ? '#ffffff' : (isCyan ? '#90e2ff' : (isViolet ? '#d8bdff' : (isBright ? '#fcebc6' : '#ebd098')))
-                ctx.lineWidth = Math.max(2.1, ((isBright ? 3.6 : 2.9) + flashAlpha * 1.9) * this.zoom)
-            } else {
-                ctx.setLineDash([5 * this.zoom, 6 * this.zoom])
-                ctx.strokeStyle = 'rgba(130, 145, 175, 0.3)'
-                ctx.lineWidth = Math.max(1.5, 2 * this.zoom)
-            }
-            for (const [a, b] of mod.edges) {
-                const sa = this.worldToScreen(this.hexToWorld(a[0], a[1]).x, this.hexToWorld(a[0], a[1]).y)
-                const sb = this.worldToScreen(this.hexToWorld(b[0], b[1]).x, this.hexToWorld(b[0], b[1]).y)
-                ctx.beginPath()
-                ctx.moveTo(sa.x, sa.y)
-                ctx.lineTo(sb.x, sb.y)
-                ctx.stroke()
-            }
-            ctx.shadowBlur = 0
-            ctx.setLineDash([])
-            if (this.zoom >= 0.48) {
-                const cs = this.worldToScreen(mod.centroid.x * this.hexSize, mod.centroid.y * this.hexSize)
-                const short = tGlyph(mod.glyph).short
-                const label = mod.size > 1 ? `${short}·${mod.size}` : short
-                this.drawBadge(ctx, cs.x, cs.y, label, flashAlpha > 0, isCyan ? 'cyan' : (isViolet ? 'violet' : 'gold'))
-            }
-            ctx.restore()
-        }
         for (const w of this.compiled.wires) {
             const sa = this.worldToScreen(this.hexToWorld(w.a[0], w.a[1]).x, this.hexToWorld(w.a[0], w.a[1]).y)
             const sb = this.worldToScreen(this.hexToWorld(w.b[0], w.b[1]).x, this.hexToWorld(w.b[0], w.b[1]).y)
@@ -595,16 +577,63 @@ export class HexEditor {
                 ctx.setLineDash([5 * this.zoom, 6 * this.zoom])
                 ctx.strokeStyle = 'rgba(130, 145, 175, 0.28)'
                 ctx.lineWidth = Math.max(1.5, 2 * this.zoom)
-            } else if (w.isDashed) {
+            } else if (w.isRightBranch) {
                 ctx.setLineDash([8 * this.zoom, 5 * this.zoom])
                 ctx.strokeStyle = 'rgba(218, 228, 250, 0.88)'
-                ctx.lineWidth = Math.max(1.8, 2.5 * this.zoom)
+                ctx.lineWidth = Math.max(1.9, 2.6 * this.zoom)
             } else {
-                ctx.strokeStyle = 'rgba(214, 186, 128, 0.84)'
-                ctx.lineWidth = Math.max(1.8, 2.5 * this.zoom)
+                ctx.strokeStyle = 'rgba(214, 186, 128, 0.78)'
+                ctx.lineWidth = Math.max(1.8, 2.4 * this.zoom)
             }
             ctx.stroke()
             ctx.setLineDash([])
+            ctx.restore()
+        }
+        for (const motif of this.compiled.motifs) {
+            const flashAlpha = flashMap.get(motif.id) ?? 0
+            const isCyan = motif.category === 'physics'
+            const isViolet = motif.category === 'logic'
+            const isBright = motif.category === 'entity'
+            ctx.save()
+            ctx.lineCap = 'round'
+            ctx.lineJoin = 'round'
+            ctx.shadowColor = flashAlpha > 0 ? 'rgba(255, 255, 255, 0.92)' : (isCyan ? 'rgba(110, 214, 255, 0.42)' : (isViolet ? 'rgba(198, 162, 255, 0.42)' : 'rgba(245, 207, 122, 0.38)'))
+            ctx.shadowBlur = (flashAlpha > 0 ? 15 : 7) * this.zoom
+            ctx.strokeStyle = flashAlpha > 0 ? '#ffffff' : (isCyan ? '#90e2ff' : (isViolet ? '#d8bdff' : (isBright ? '#fcebc6' : '#ebd098')))
+            ctx.lineWidth = Math.max(2.6, ((isBright ? 4.0 : 3.4) + flashAlpha * 2.0) * this.zoom)
+            for (const [a, b] of motif.edges) {
+                const sa = this.worldToScreen(this.hexToWorld(a[0], a[1]).x, this.hexToWorld(a[0], a[1]).y)
+                const sb = this.worldToScreen(this.hexToWorld(b[0], b[1]).x, this.hexToWorld(b[0], b[1]).y)
+                ctx.beginPath()
+                ctx.moveTo(sa.x, sa.y)
+                ctx.lineTo(sb.x, sb.y)
+                ctx.stroke()
+            }
+            ctx.shadowBlur = 0
+            if (this.zoom >= 0.48) {
+                const cs = this.worldToScreen(motif.centroid.x * this.hexSize, motif.centroid.y * this.hexSize)
+                const short = tGlyph(motif.glyph).short
+                this.drawBadge(ctx, cs.x, cs.y, short, flashAlpha > 0, isCyan ? 'cyan' : (isViolet ? 'violet' : 'gold'))
+            }
+            ctx.restore()
+        }
+        for (const fork of this.compiled.forks) {
+            const flashAlpha = flashMap.get(`fork:${fork.vertexKey}`) ?? 0
+            const w = this.hexToWorld(fork.pt[0], fork.pt[1])
+            const s = this.worldToScreen(w.x, w.y)
+            const r = (9.5 + flashAlpha * 3) * this.zoom
+            ctx.save()
+            ctx.beginPath()
+            ctx.moveTo(s.x, s.y - r)
+            ctx.lineTo(s.x + r, s.y)
+            ctx.lineTo(s.x, s.y + r)
+            ctx.lineTo(s.x - r, s.y)
+            ctx.closePath()
+            ctx.fillStyle = flashAlpha > 0 ? 'rgba(255, 255, 255, 0.92)' : 'rgba(18, 14, 34, 0.9)'
+            ctx.strokeStyle = flashAlpha > 0 ? '#ffffff' : '#d8bdff'
+            ctx.lineWidth = Math.max(1.5, 2 * this.zoom)
+            ctx.fill()
+            ctx.stroke()
             ctx.restore()
         }
         for (const [vk, pt] of this.compiled.vertexCoords) {
@@ -625,6 +654,14 @@ export class HexEditor {
                 ctx.strokeStyle = 'rgba(245, 207, 122, 0.42)'
                 ctx.lineWidth = 1.4
                 ctx.stroke()
+                if (this.compiled.startNextPt) {
+                    const nw = this.hexToWorld(this.compiled.startNextPt[0], this.compiled.startNextPt[1])
+                    const ns = this.worldToScreen(nw.x, nw.y)
+                    const ang = Math.atan2(ns.y - s.y, ns.x - s.x)
+                    const ax = s.x + (ns.x - s.x) * 0.58
+                    const ay = s.y + (ns.y - s.y) * 0.58
+                    this.drawArrowHead(ctx, ax, ay, ang, 8.5 * this.zoom, '#f5cf7a')
+                }
             }
         }
         for (const pulse of this.pulses) {

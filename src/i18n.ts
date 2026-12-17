@@ -1,4 +1,4 @@
-import type { FocusKind, GlyphCategory, GlyphId, TutorialStepId } from './types'
+import type { FocusKind, GlyphCategory, GlyphId, TurnCode, TutorialStepId } from './types'
 export type Lang = 'zh-CN' | 'zh-TW' | 'en' | 'ja' | 'ko' | 'es'
 export type LangSetting = 'auto' | Lang
 const LANG_KEY = 'starhex_lang_setting_v2'
@@ -86,6 +86,7 @@ interface Translation {
     defaultW: string
     defaultE: string
     defaultR: string
+    turnNames: Record<TurnCode, string>
     focusKinds: Record<FocusKind, string>
     categories: Record<GlyphCategory, string>
     glyphs: Record<GlyphId, GlyphText>
@@ -98,7 +99,7 @@ const ZH_CN: Translation = {
     modePrep: '工坊',
     modeCombat: '战场',
     manualBtn: '法典',
-    manualTitle: '物理法典',
+    manualTitle: '转角物理法典',
     tutorialBtn: '新手引导',
     tutorialTitle: '新手引导',
     tutorialPrev: '上一步',
@@ -106,7 +107,7 @@ const ZH_CN: Translation = {
     tutorialLoad: '载入本课范例',
     tutorialSkip: '关闭引导',
     tutorialDone: '引导完成',
-    tutorialDoneDesc: '已掌握焦点、物理维度、耦合反应与单火种循环，现在去战场自由实验吧。',
+    tutorialDoneDesc: '已掌握火种选路规则、相对转角词法、对称分叉与物理耦合，现在去战场自由实验吧。',
     closeBtn: '关闭',
     muteOn: '音效开',
     muteOff: '静音中',
@@ -119,7 +120,7 @@ const ZH_CN: Translation = {
     focus: '焦点',
     spellPlaceholder: '输入法术名称',
     ink: '墨水',
-    edgesLabel: '边数',
+    edgesLabel: '折线',
     bindKeyPrefix: '热键',
     pressAnyKey: '请按新键',
     spaceKey: '空格',
@@ -144,7 +145,7 @@ const ZH_CN: Translation = {
     undoBtn: '撤销',
     clearBtn: '清空',
     resetBtn: '重置预设',
-    codePlaceholder: '粘贴 STAR6 代码导入',
+    codePlaceholder: '粘贴 STAR7 代码导入',
     exportBtn: '复制代码',
     importBtn: '导入',
     copied: '已复制',
@@ -154,16 +155,22 @@ const ZH_CN: Translation = {
     enterCombatBtn: '进入战场',
     backPrepBtn: '返回工坊',
     restartBattleBtn: '重开',
-    drawerTitle: '图形描红',
+    drawerTitle: '折线描红',
     clearGuideBtn: '取消描红',
     guideActivePrefix: '当前描红',
     loadRecipeBtn: '载入当前槽位',
-    canvasHint: '左键连线，交叉口火种惯性直行不分裂，按 R 旋转描红，用单向与条件门控制回路',
-    arenaTip: 'WASD 移动，鼠标瞄准，按热键开关单火种星阵，靠温度、电荷、密实与推力触发物理耦合反应',
+    canvasHint: '左键画折线，火种按最小偏角前进且永不重复走边，直行自动断词执行，对称分叉自动按栈顶拐弯，起点工具重点起点可改朝向',
+    arenaTip: 'WASD 移动，鼠标瞄准，按热键开关单火种折线星阵，靠热能、电荷、密实与推力触发五大物理耦合反应',
     defaultQ: '寻敌爆裂火球',
     defaultW: '液态感电雷核',
     defaultE: '极寒脆裂重锤',
     defaultR: '固形护盾闪现',
+    turnNames: {
+        L: '左60',
+        R: '右60',
+        SL: '左120',
+        SR: '右120'
+    },
     focusKinds: {
         wizard: '法师',
         core: '魔力核',
@@ -176,55 +183,53 @@ const ZH_CN: Translation = {
         logic: '逻辑算术'
     },
     glyphs: {
-        ENT_CORE: { name: '凝核', short: '核', desc: '在当前焦点旁凝聚一颗魔力核并将焦点切过去，画越大初始能量与半径越大' },
-        ENT_RELEASE: { name: '释放', short: '放', desc: '将当前焦点的热能、电荷与残余能量瞬间炸开并解体，画越大爆发半径越大' },
-        ENT_FOCUS: { name: '选焦', short: '焦', desc: '按栈顶值切换焦点，正数或栈空锁定最近敌人，负数锁定最近魔力核，0 切回法师' },
-        ENT_HOME: { name: '归位', short: '归', desc: '立刻将当前焦点切回法师自身' },
-        PHY_FORCE: { name: '推力', short: '推', desc: '向当前焦点施加动量推力，栈顶有值则按该角度推送，在法师身上可瞬间闪现' },
-        PHY_HEAT: { name: '热能', short: '热', desc: '按栈顶值增减焦点温度，栈空默认加热，正值灼烧汽化，负值减速冻结' },
-        PHY_CHARGE: { name: '电荷', short: '电', desc: '按栈顶值向焦点注入正负电荷，栈空默认加正电，电势差过线自动劈出分叉闪电' },
-        PHY_SOLID: { name: '密实', short: '密', desc: '按栈顶值增减焦点密实度，中密呈导电液态，高密呈挡弹固态，在法师身上增加护盾' },
-        SEN_ANGLE: { name: '目标角', short: '角', desc: '以当前焦点为中心，把指向最近敌人的角度压入堆栈' },
-        SEN_DIST: { name: '目标距', short: '距', desc: '以当前焦点为中心，把到最近敌人的距离压入堆栈' },
-        SEN_LIFE: { name: '存续度', short: '存', desc: '读取当前焦点的生命值或魔力核剩余存续时间并压入堆栈，已消散为 0' },
-        SEN_TOUCH: { name: '接触度', short: '触', desc: '读取当前焦点刚刚发生的碰撞或受击次数并压入堆栈，读后自动清零' },
-        SEN_COUNT: { name: '周围数', short: '群', desc: '以当前焦点为中心，把周围十米内的敌人数量压入堆栈' },
-        OP_DIODE: { name: '单向', short: '单', desc: '火种只能从凹口进、从尖端出，逆向撞击尖端会被拦截，用于确定循环方向' },
-        OP_GATE: { name: '条件门', short: '判', desc: '弹出栈顶数值，大于 0 走直行实线出口，小于等于 0 走斜向虚线出口' },
-        OP_PUSH: { name: '压入 1', short: '1', desc: '向堆栈顶部压入数字 1' },
-        OP_DUP: { name: '复制', short: '复', desc: '复制堆栈顶部的数值再压入一次' },
-        OP_SWAP: { name: '交换', short: '换', desc: '交换堆栈顶部两个数值的位置' },
-        OP_ADD: { name: '相加', short: '+', desc: '弹出顶部两个数值相加并压回结果' },
-        OP_SUB: { name: '相减', short: '-', desc: '弹出顶部两个数值相减，仅剩一个数时直接取反' },
-        OP_MUL: { name: '相乘', short: '×', desc: '弹出顶部两个数值相乘并压回结果' },
-        OP_POP: { name: '丢弃', short: '弃', desc: '弹出并丢弃堆栈顶部的数值' },
-        OP_MEM: { name: '记忆', short: '记', desc: '弹出顶部数值作地址，大于等于 0 读取该槽，小于 0 将下一个数写入对应正地址' }
+        ENT_CORE: { name: '凝核', short: '核', desc: '连续左60再左60后直行，在当前焦点旁凝聚魔力核并切焦过去' },
+        ENT_RELEASE: { name: '释放', short: '放', desc: '连续右60再右60后直行，引爆当前焦点的热能、电荷与能量并解体' },
+        ENT_FOCUS: { name: '选焦', short: '焦', desc: '左60接右60后直行，栈顶正数或栈空锁最近敌人，负数锁最近魔力核，0 回法师' },
+        ENT_HOME: { name: '归位', short: '归', desc: '右60接左60后直行，立刻将当前焦点切回法师自身' },
+        PHY_FORCE: { name: '推力', short: '推', desc: '左120接右120后直行，向当前焦点施加动量，焦点在法师身上即闪现' },
+        PHY_CHARGE: { name: '电荷', short: '电', desc: '右120接左120锯齿折线，向焦点注入电荷，电势差过线自动劈出分叉闪电' },
+        PHY_HEAT: { name: '热能', short: '热', desc: '左60接右120后直行，按栈顶值增减焦点温度，栈空默认升温，负值降温冻结' },
+        PHY_SOLID: { name: '密实', short: '密', desc: '右60接左120后直行，提高焦点密实度，中密呈导电液态，高密挡弹或凝护盾' },
+        SEN_ANGLE: { name: '目标角', short: '角', desc: '左120接右60后直行，以当前焦点为中心把最近敌人方向压入堆栈' },
+        SEN_DIST: { name: '目标距', short: '距', desc: '右120接左60后直行，以当前焦点为中心把最近敌人距离压入堆栈' },
+        SEN_TOUCH: { name: '接触度', short: '触', desc: '左60接左120后直行，读取当前焦点刚发生的碰撞或受击次数并清零' },
+        SEN_LIFE: { name: '存续度', short: '存', desc: '右60接右120后直行，读取当前焦点的生命值或魔力核剩余时间' },
+        SEN_COUNT: { name: '周围数', short: '群', desc: '左120接左60后直行，读取当前焦点周围十米内的敌人数量' },
+        OP_PUSH: { name: '压入 1', short: '1', desc: '单次左120后直行，向堆栈顶部压入数字 1' },
+        OP_POP: { name: '丢弃', short: '弃', desc: '单次右120后直行，弹出并丢弃堆栈顶部的数值' },
+        OP_SUB: { name: '相减', short: '-', desc: '右120接右60后直行，弹出两数相减，仅剩一数时直接取反得到负数' },
+        OP_ADD: { name: '相加', short: '+', desc: '左60接右60再左60后直行，弹出顶部两数相加并压回结果' },
+        OP_MUL: { name: '相乘', short: '×', desc: '右60接左60再右60后直行，弹出顶部两数相乘并压回结果' },
+        OP_DUP: { name: '复制', short: '复', desc: '左60接左60再右60后直行，复制堆栈顶部的数值再压入一次' },
+        OP_SWAP: { name: '交换', short: '换', desc: '右60接右60再左60后直行，交换堆栈顶部两个数值的位置' },
+        OP_MEM: { name: '记忆', short: '记', desc: '连续三次左60后直行，栈顶大于等于 0 读取记忆槽，小于 0 写入下一个数' }
     },
     tutorials: {
         step1: {
-            title: '第一课 · 凝核与推出火球',
-            goal: '画出凝核、热能、推力并用线连通，点击试运行完成第一发基础火球。',
-            hint: '先画凝核生成魔力核并自动聚焦，接着经过热能升温，最后经过推力将其朝瞄准方向发射出去。'
+            title: '第一课 · 用转角折线发出火球',
+            goal: '画出凝核、热能、推力三段折线，中间用至少一条直边隔开，点击试运行发射第一颗火球。',
+            hint: '火种走过连续转向后再走一条直边就会执行指令，单个 60 度弯只是普通导线，不会误触任何法术。'
         },
         step2: {
-            title: '第二课 · 巡检碰触并引爆',
-            goal: '在飞出的魔力核后接上接触感知、条件门与释放，构建单火种命中引爆。',
-            hint: '火种不分裂，自己绕环反复读取焦点的接触度，大于 0 时通过条件门触发释放引爆，再归位回到起点。'
+            title: '第二课 · 对称分叉做命中引爆',
+            goal: '推出火核后读取接触度，在 Y 字对称分叉口让大于 0 走左枝释放引爆、小于等于 0 走右枝继续巡检。',
+            hint: '路口没有直行边且左右偏角相等时，就是天然的条件分支，大于 0 走左侧实线，小于等于 0 走右侧虚线。'
         },
         step3: {
-            title: '第三课 · 物理耦合反应',
-            goal: '组合密实与电荷，或组合热能与极寒，亲眼触发自由度导电与相变爆发。',
-            hint: '给魔力核注入一次密实进入液态后，再注电荷会大幅拓宽闪电击穿距离；注入负热能配合高密重击可触发脆裂碎冰。'
+            title: '第三课 · 物理耦合与锯齿雷核',
+            goal: '用凝核接密实进入液态，再画右120接左120的锯齿闪电注入电荷，触发自由度导通。',
+            hint: '液态与炽热火焰都会让空间电导率翻倍，大幅拉长自动放电距离，而冻结成固态冰后会变为绝缘体。'
         },
         step4: {
-            title: '第四课 · 焦点归位与自身操控',
-            goal: '用归位保持焦点在法师身上，施加密实护盾与推力闪现。',
-            hint: '所有物理算子都作用于当前焦点，焦点在法师自己身上时，密实会凝聚护盾，推力会让法师瞬间冲刺位移。'
+            title: '第四课 · 焦点归位与护盾闪现',
+            goal: '把焦点留在法师自身，用右60接左120施加密实护盾，再用左120接右120触发推力闪现。',
+            hint: '所有物理算子都作用于当前焦点，焦点在法师身上时密实会凝聚护盾，推力会让法师顺着移动方向瞬移。'
         },
         step5: {
-            title: '第五课 · 单火种循环与算术',
-            goal: '用单向、压入 1 与算术符文搭建闭环，在战场用单颗火种驱动连续技能。',
-            hint: '交叉口火种只会惯性直行，用单向锁定回路流向，用压入 1 搭配相减即可得到负数实现制冷或拉扯。'
+            title: '第五课 · 顺角汇入实现自动循环',
+            goal: '把尾部导线以 60 度顺角斜插回主干直线上，无需任何特殊符文即可构成单向循环连发阵。',
+            hint: '火种永远遵循最小偏角优先，主线直行不会拐进 120 度侧枝，而侧枝回来时只偏 60 度就会顺滑汇入主路。'
         }
     }
 }
@@ -236,7 +241,7 @@ const ZH_TW: Translation = {
     modePrep: '工坊',
     modeCombat: '戰場',
     manualBtn: '法典',
-    manualTitle: '物理法典',
+    manualTitle: '轉角物理法典',
     tutorialBtn: '新手引導',
     tutorialTitle: '新手引導',
     tutorialPrev: '上一步',
@@ -244,7 +249,7 @@ const ZH_TW: Translation = {
     tutorialLoad: '載入本課範例',
     tutorialSkip: '關閉引導',
     tutorialDone: '引導完成',
-    tutorialDoneDesc: '已掌握焦點、物理維度、耦合反應與單火種循環，現在去戰場自由實驗吧。',
+    tutorialDoneDesc: '已掌握火種選路規則、相對轉角詞法、對稱分叉與物理耦合，現在去戰場自由實驗吧。',
     closeBtn: '關閉',
     muteOn: '音效開',
     muteOff: '靜音中',
@@ -255,7 +260,7 @@ const ZH_TW: Translation = {
     mana: '魔力',
     focus: '焦點',
     spellPlaceholder: '輸入法術名稱',
-    edgesLabel: '邊數',
+    edgesLabel: '折線',
     bindKeyPrefix: '熱鍵',
     pressAnyKey: '請按新鍵',
     spaceKey: '空白鍵',
@@ -274,7 +279,7 @@ const ZH_TW: Translation = {
     centerBtn: '置中',
     undoBtn: '復原',
     resetBtn: '還原預設',
-    codePlaceholder: '貼上 STAR6 代碼匯入',
+    codePlaceholder: '貼上 STAR7 代碼匯入',
     exportBtn: '複製代碼',
     importBtn: '匯入',
     copied: '已複製',
@@ -283,7 +288,7 @@ const ZH_TW: Translation = {
     enterCombatBtn: '進入戰場',
     backPrepBtn: '返回工坊',
     restartBattleBtn: '重開',
-    drawerTitle: '圖形描紅',
+    drawerTitle: '折線描紅',
     clearGuideBtn: '取消描紅',
     guideActivePrefix: '目前描紅',
     loadRecipeBtn: '載入目前槽位',
@@ -310,7 +315,7 @@ const EN: Translation = {
     modePrep: 'Workshop',
     modeCombat: 'Arena',
     manualBtn: 'Codex',
-    manualTitle: 'Physics Codex',
+    manualTitle: 'Turn-Lexicon Codex',
     tutorialBtn: 'Tutorial',
     tutorialTitle: 'Interactive Guide',
     tutorialPrev: 'Prev',
@@ -318,7 +323,7 @@ const EN: Translation = {
     tutorialLoad: 'Load Lesson Spell',
     tutorialSkip: 'Close Guide',
     tutorialDone: 'Guide Complete',
-    tutorialDoneDesc: 'You have mastered focus, physics operators, emergent coupling, and single-spark loops. Enter the arena and experiment.',
+    tutorialDoneDesc: 'You have mastered turn-based routing, relative turn lexicon, symmetric forks, and physics coupling.',
     closeBtn: 'Close',
     muteOn: 'Audio On',
     muteOff: 'Muted',
@@ -331,7 +336,7 @@ const EN: Translation = {
     focus: 'Focus',
     spellPlaceholder: 'Spell name',
     ink: 'Ink',
-    edgesLabel: 'Edges',
+    edgesLabel: 'Turns',
     bindKeyPrefix: 'Key',
     pressAnyKey: 'Press key...',
     spaceKey: 'Space',
@@ -356,7 +361,7 @@ const EN: Translation = {
     undoBtn: 'Undo',
     clearBtn: 'Clear',
     resetBtn: 'Reset',
-    codePlaceholder: 'Paste STAR6 code',
+    codePlaceholder: 'Paste STAR7 code',
     exportBtn: 'Copy',
     importBtn: 'Import',
     copied: 'Copied',
@@ -366,16 +371,22 @@ const EN: Translation = {
     enterCombatBtn: 'Fight',
     backPrepBtn: 'Workshop',
     restartBattleBtn: 'Restart',
-    drawerTitle: 'Shapes',
+    drawerTitle: 'Motifs',
     clearGuideBtn: 'Hide Guide',
     guideActivePrefix: 'Guide',
     loadRecipeBtn: 'Load Into Slot',
-    canvasHint: 'Drag to draw lines, sparks go straight across junctions without splitting, press R to rotate guide, use One-Way and Gate for loops',
-    arenaTip: 'Move with WASD, aim with mouse, toggle single-spark spells with hotkeys, combine heat, charge, density, and force for emergent reactions',
+    canvasHint: 'Drag polylines, sparks follow minimal turn angle without repeating edges, straight segments commit motifs, Y-forks branch by stack top, click Start again to rotate launch direction',
+    arenaTip: 'Move with WASD, aim with mouse, toggle single-spark turn spells with hotkeys, combine heat, charge, density, and force for emergent reactions',
     defaultQ: 'Seeker Fire Core',
     defaultW: 'Liquid Arc Core',
     defaultE: 'Cryo Shatter Ram',
     defaultR: 'Solid Dash Guard',
+    turnNames: {
+        L: 'L60',
+        R: 'R60',
+        SL: 'L120',
+        SR: 'R120'
+    },
     focusKinds: {
         wizard: 'Wizard',
         core: 'Core',
@@ -388,55 +399,53 @@ const EN: Translation = {
         logic: 'Logic'
     },
     glyphs: {
-        ENT_CORE: { name: 'Core', short: 'COR', desc: 'Conjures a mana core near current focus and switches focus to it, larger size boosts energy and radius' },
-        ENT_RELEASE: { name: 'Release', short: 'REL', desc: 'Detonates stored heat, charge, and energy from current focus into a blast wave, larger size widens blast' },
-        ENT_FOCUS: { name: 'Focus', short: 'FOC', desc: 'Switches focus using stack top, positive or empty targets nearest enemy, negative targets nearest core, 0 returns to wizard' },
-        ENT_HOME: { name: 'Return', short: 'HOM', desc: 'Resets current focus immediately back to the wizard' },
-        PHY_FORCE: { name: 'Force', short: 'FRC', desc: 'Applies directional impulse to current focus using stack angle or aim, dashes when focused on wizard' },
-        PHY_HEAT: { name: 'Heat', short: 'HET', desc: 'Changes focus temperature by stack value, defaults to positive heating, negative values chill and freeze' },
-        PHY_CHARGE: { name: 'Charge', short: 'CHG', desc: 'Injects electric charge into focus, large potential differences discharge branching lightning arcs automatically' },
-        PHY_SOLID: { name: 'Density', short: 'DEN', desc: 'Adjusts focus density, mid density becomes conductive liquid, high density forms solid barrier or wizard shield' },
-        SEN_ANGLE: { name: 'Target Angle', short: 'ANG', desc: 'Pushes direction from current focus to nearest enemy onto the stack' },
-        SEN_DIST: { name: 'Target Dist', short: 'DST', desc: 'Pushes distance from current focus to nearest enemy onto the stack' },
-        SEN_LIFE: { name: 'Vitality', short: 'VIT', desc: 'Pushes remaining vitality or lifetime of current focus onto the stack, 0 when expired' },
-        SEN_TOUCH: { name: 'Contact', short: 'TCH', desc: 'Pushes recent collision or hit count of current focus onto the stack and clears the latch' },
-        SEN_COUNT: { name: 'Nearby', short: 'CNT', desc: 'Pushes count of enemies within 10 meters of current focus onto the stack' },
-        OP_DIODE: { name: 'One-Way', short: '1W', desc: 'Sparks enter the notch and exit the tip, blocked backwards to enforce loop direction' },
-        OP_GATE: { name: 'Gate', short: 'IF', desc: 'Pops stack top, values above 0 take the straight solid exit, otherwise the angled dashed exit' },
-        OP_PUSH: { name: 'Push 1', short: '1', desc: 'Pushes 1 onto the stack' },
-        OP_DUP: { name: 'Duplicate', short: 'DUP', desc: 'Duplicates the top stack value' },
-        OP_SWAP: { name: 'Swap', short: 'SWP', desc: 'Swaps the top two stack values' },
-        OP_ADD: { name: 'Add', short: '+', desc: 'Pops and adds the top two stack values' },
-        OP_SUB: { name: 'Subtract', short: '-', desc: 'Subtracts top two values, or negates when only one value exists' },
-        OP_MUL: { name: 'Multiply', short: 'x', desc: 'Multiplies the top two stack values' },
-        OP_POP: { name: 'Discard', short: 'POP', desc: 'Removes the top stack value' },
-        OP_MEM: { name: 'Memory', short: 'MEM', desc: 'Pops address, 0 or above reads slot, negative writes next value into positive slot' }
+        ENT_CORE: { name: 'Core', short: 'COR', desc: 'L60 then L60 followed by straight, conjures a mana core and switches focus to it' },
+        ENT_RELEASE: { name: 'Release', short: 'REL', desc: 'R60 then R60 followed by straight, detonates stored energy from current focus' },
+        ENT_FOCUS: { name: 'Focus', short: 'FOC', desc: 'L60 then R60 followed by straight, positive or empty targets enemy, negative targets core, 0 returns to wizard' },
+        ENT_HOME: { name: 'Return', short: 'HOM', desc: 'R60 then L60 followed by straight, resets focus immediately back to wizard' },
+        PHY_FORCE: { name: 'Force', short: 'FRC', desc: 'L120 then R120 followed by straight, pushes focus using stack angle or aim, dashes on wizard' },
+        PHY_CHARGE: { name: 'Charge', short: 'CHG', desc: 'R120 then L120 zigzag, injects charge that arcs automatically when potential difference exceeds threshold' },
+        PHY_HEAT: { name: 'Heat', short: 'HET', desc: 'L60 then R120 followed by straight, changes focus temperature by stack top, defaults to heating' },
+        PHY_SOLID: { name: 'Density', short: 'DEN', desc: 'R60 then L120 followed by straight, raises density into conductive liquid, solid barrier, or wizard shield' },
+        SEN_ANGLE: { name: 'Target Angle', short: 'ANG', desc: 'L120 then R60 followed by straight, pushes angle to nearest enemy from focus' },
+        SEN_DIST: { name: 'Target Dist', short: 'DST', desc: 'R120 then L60 followed by straight, pushes distance to nearest enemy from focus' },
+        SEN_TOUCH: { name: 'Contact', short: 'TCH', desc: 'L60 then L120 followed by straight, reads and clears recent collision count on focus' },
+        SEN_LIFE: { name: 'Vitality', short: 'VIT', desc: 'R60 then R120 followed by straight, pushes remaining vitality or lifetime of focus' },
+        SEN_COUNT: { name: 'Nearby', short: 'CNT', desc: 'L120 then L60 followed by straight, pushes enemy count within 10 meters of focus' },
+        OP_PUSH: { name: 'Push 1', short: '1', desc: 'Single L120 followed by straight, pushes 1 onto the stack' },
+        OP_POP: { name: 'Discard', short: 'POP', desc: 'Single R120 followed by straight, discards the top stack value' },
+        OP_SUB: { name: 'Subtract', short: '-', desc: 'R120 then R60 followed by straight, subtracts top two values or negates a single value' },
+        OP_ADD: { name: 'Add', short: '+', desc: 'L60 R60 L60 followed by straight, adds top two stack values' },
+        OP_MUL: { name: 'Multiply', short: 'x', desc: 'R60 L60 R60 followed by straight, multiplies top two stack values' },
+        OP_DUP: { name: 'Duplicate', short: 'DUP', desc: 'L60 L60 R60 followed by straight, duplicates the top stack value' },
+        OP_SWAP: { name: 'Swap', short: 'SWP', desc: 'R60 R60 L60 followed by straight, swaps top two stack values' },
+        OP_MEM: { name: 'Memory', short: 'MEM', desc: 'Three L60 turns followed by straight, non-negative reads slot, negative writes next value' }
     },
     tutorials: {
         step1: {
-            title: 'Lesson 1 · Conjure and Launch',
-            goal: 'Connect Core, Heat, and Force, then click Run to fire your first physical spell.',
-            hint: 'Core spawns a mana orb and focuses it, Heat raises its temperature, and Force launches it toward your aim.'
+            title: 'Lesson 1 · Cast with Turn Motifs',
+            goal: 'Chain Core, Heat, and Force polylines separated by straight segments, then click Run.',
+            hint: 'A straight segment commits the buffered turn sequence. A single 60 degree bend acts purely as routing wire.'
         },
         step2: {
-            title: 'Lesson 2 · Poll Contact to Detonate',
-            goal: 'Loop over Contact and Gate after launch, then trigger Release on hit.',
-            hint: 'With a single spark, poll Contact inside a loop and branch through Gate into Release when it strikes an enemy.'
+            title: 'Lesson 2 · Symmetric Fork Detonator',
+            goal: 'Poll Contact after launch and branch at a symmetric Y-fork into Release when stack top exceeds 0.',
+            hint: 'Any junction with no straight exit and equal left-right turn angles pops the stack: positive takes left solid, else right dashed.'
         },
         step3: {
-            title: 'Lesson 3 · Emergent Physics Coupling',
-            goal: 'Combine Density with Charge or cold with Force to trigger conductivity and shatter.',
-            hint: 'One Density turns a core into conductive liquid that extends lightning range; negative Heat plus heavy Force shatters frozen foes.'
+            title: 'Lesson 3 · Liquid Zigzag Lightning',
+            goal: 'Combine Core, Density, and the R120-L120 Charge zigzag to stretch lightning discharge range.',
+            hint: 'Liquid cores and hot plasma double conductivity, while frozen ice becomes an insulator.'
         },
         step4: {
-            title: 'Lesson 4 · Self Focus and Defense',
-            goal: 'Use Return to focus the wizard, then apply Density for a shield or Force to dash.',
-            hint: 'Operators act on whoever is focused. On the wizard, Density creates shields and Force dashes rapidly.'
+            title: 'Lesson 4 · Self Focus Defense',
+            goal: 'Focus the wizard and apply Density for a shield and Force to dash rapidly.',
+            hint: 'Operators act on whoever is focused. On the wizard, Density creates shields and Force dashes.'
         },
         step5: {
-            title: 'Lesson 5 · Single-Spark Loops and Math',
-            goal: 'Use One-Way, Push 1, and math glyphs to build self-sustaining cyclic spells.',
-            hint: 'Sparks cross junctions straight without splitting. Place One-Way to steer loops and combine Push 1 with Subtract for negative values.'
+            title: 'Lesson 5 · Smooth Merge Loops',
+            goal: 'Merge a return wire into a straight main line at a 60 degree angle to create a one-way loop.',
+            hint: 'Minimal turn priority means straight main flow ignores 120 degree side branches, while returning sparks merge smoothly at 60 degrees.'
         }
     }
 }
@@ -448,7 +457,7 @@ const JA: Translation = {
     modePrep: '工房',
     modeCombat: '戦場',
     manualBtn: '法典',
-    manualTitle: '物理法典',
+    manualTitle: '転角物理法典',
     tutorialBtn: 'チュートリアル',
     tutorialTitle: '入門ガイド',
     tutorialPrev: '戻る',
@@ -465,6 +474,12 @@ const JA: Translation = {
     cores: '核',
     mana: '魔力',
     focus: '焦点',
+    turnNames: {
+        L: '左60',
+        R: '右60',
+        SL: '左120',
+        SR: '右120'
+    },
     focusKinds: {
         wizard: '術者',
         core: '魔力核',
@@ -485,7 +500,7 @@ const KO: Translation = {
     modePrep: '공방',
     modeCombat: '전장',
     manualBtn: '법전',
-    manualTitle: '물리 법전',
+    manualTitle: '회전각 물리 법전',
     tutorialBtn: '튜토리얼',
     tutorialTitle: '초보자 가이드',
     tutorialPrev: '이전',
@@ -502,6 +517,12 @@ const KO: Translation = {
     cores: '핵',
     mana: '마나',
     focus: '초점',
+    turnNames: {
+        L: '좌60',
+        R: '우60',
+        SL: '좌120',
+        SR: '우120'
+    },
     focusKinds: {
         wizard: '마법사',
         core: '마력핵',
@@ -522,7 +543,7 @@ const ES: Translation = {
     modePrep: 'Taller',
     modeCombat: 'Arena',
     manualBtn: 'Códice',
-    manualTitle: 'Códice Físico',
+    manualTitle: 'Códice de Giros',
     tutorialBtn: 'Tutorial',
     tutorialTitle: 'Guía Interactiva',
     tutorialPrev: 'Anterior',
@@ -539,6 +560,12 @@ const ES: Translation = {
     cores: 'Núcleos',
     mana: 'Maná',
     focus: 'Foco',
+    turnNames: {
+        L: 'I60',
+        R: 'D60',
+        SL: 'I120',
+        SR: 'D120'
+    },
     focusKinds: {
         wizard: 'Mago',
         core: 'Núcleo',
@@ -559,7 +586,7 @@ const DICT: Record<Lang, Translation> = {
     ko: KO,
     es: ES
 }
-export type TextKey = Exclude<keyof Translation, 'categories' | 'focusKinds' | 'glyphs' | 'tutorials'>
+export type TextKey = Exclude<keyof Translation, 'categories' | 'focusKinds' | 'glyphs' | 'tutorials' | 'turnNames'>
 export function resolveBrowserLang(): Lang {
     const candidates = navigator.languages && navigator.languages.length > 0 ? navigator.languages : [navigator.language]
     for (const raw of candidates) {
@@ -629,6 +656,9 @@ export function tGlyph(id: GlyphId): GlyphText {
 }
 export function tTutorial(id: TutorialStepId): TutorialText {
     return DICT[currentLang].tutorials[id]
+}
+export function tTurn(tc: TurnCode): string {
+    return DICT[currentLang].turnNames[tc]
 }
 export function translateDefaultName(name: string, from: Lang, to: Lang): string {
     const keys: TextKey[] = ['defaultQ', 'defaultW', 'defaultE', 'defaultR', 'unnamed']

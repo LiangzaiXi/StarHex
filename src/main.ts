@@ -1,5 +1,5 @@
 import './style.css'
-import type { AppMode, CompiledSpell, GlyphCategory, LastActionLog, SlotKey, TutorialStepId } from './types'
+import type { AppMode, CompiledSpell, GlyphCategory, LastActionLog, SlotKey, SpellData, TutorialStepId } from './types'
 import { GLYPH_LIST } from './glyphs'
 import { createDefaultGrimoire, decodeStarCode, encodeStarCode, formatKeyCode, getRecipeSpell, getTutorialSpell, loadGrimoire, loadKeybinds, saveGrimoire, saveKeybinds, SLOT_KEYS } from './codec'
 import { HexEditor, type EditorTool } from './editor'
@@ -9,7 +9,7 @@ import { buildGlyphSvg, getManualSections, type ManualTabId } from './manual'
 import { compileSpell, PreviewWorldBridge, SpellThread } from './vm'
 import { sfx } from './audio'
 const COMBAT_EDGES_PER_SEC = 18
-const TUTORIAL_STORAGE_KEY = 'starhex_tutorial_done_v1'
+const TUTORIAL_STORAGE_KEY = 'starhex_tutorial_done_v2'
 const TUTORIAL_STEPS: readonly TutorialStepId[] = ['step1', 'step2', 'step3', 'step4', 'step5']
 const prepView = document.getElementById('prepView') as HTMLElement
 const combatView = document.getElementById('combatView') as HTMLElement
@@ -105,8 +105,7 @@ const getPreviewSpeed = (): number => 7.5 * speedSteps[speedIndex]
 const formatActionSummary = (act: LastActionLog | null): string => {
   if (!act) return t('actNone')
   const name = tGlyph(act.glyph).name
-  const sizeTag = act.size > 1 ? `·${act.size}` : ''
-  return `${tFocusKind(act.focusKind)} · ${name}${sizeTag}`
+  return `${tFocusKind(act.focusKind)} · ${name}`
 }
 const checkTutorialGoal = (): void => {
   if (!tutorialOpen || tutorialIndex >= TUTORIAL_STEPS.length || !previewThread) return
@@ -117,13 +116,13 @@ const checkTutorialGoal = (): void => {
   if (stepId === 'step1') {
     ok = ex.has('ENT_CORE') && ex.has('PHY_HEAT') && ex.has('PHY_FORCE')
   } else if (stepId === 'step2') {
-    ok = ex.has('SEN_TOUCH') && ex.has('OP_GATE') && ex.has('ENT_RELEASE')
+    ok = previewThread.usedFork && ex.has('SEN_TOUCH') && ex.has('ENT_RELEASE')
   } else if (stepId === 'step3') {
-    ok = (ex.has('PHY_SOLID') && ex.has('PHY_CHARGE')) || (ex.has('PHY_HEAT') && ex.has('PHY_SOLID'))
+    ok = ex.has('ENT_CORE') && ex.has('PHY_SOLID') && ex.has('PHY_CHARGE')
   } else if (stepId === 'step4') {
     ok = ex.has('ENT_HOME') && (ex.has('PHY_SOLID') || ex.has('PHY_FORCE'))
   } else if (stepId === 'step5') {
-    ok = comp.hasLoop && ex.has('OP_DIODE') && ex.size >= 3
+    ok = comp.hasLoop && ex.size >= 3
   }
   if (ok && !completedSteps.has(stepId)) {
     completedSteps.add(stepId)
@@ -251,7 +250,7 @@ const renderDrawer = (): void => {
     drawerGrid.appendChild(card)
   }
 }
-const loadSpellIntoActiveSlot = (spell: { name: string; start: [number, number] | null; edges: Array<[[number, number], [number, number]]> }, autoRun = false): void => {
+const loadSpellIntoActiveSlot = (spell: SpellData, autoRun = false): void => {
   grimoire[activeSlot] = spell
   compiledMap[activeSlot] = compileSpell(spell)
   saveGrimoire(grimoire)

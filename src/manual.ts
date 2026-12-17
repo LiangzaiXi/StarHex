@@ -1,6 +1,6 @@
 import type { GlyphCategory, GlyphId } from './types'
 import { GLYPH_LIST, GLYPH_MAP, hexToCartesian } from './glyphs'
-import { getLang, t, tCategory, tGlyph, type Lang } from './i18n'
+import { getLang, tCategory, tGlyph, tTurn, type Lang } from './i18n'
 export type ManualTabId = 'basics' | 'coupling' | 'recipes' | 'entity' | 'physics' | 'sensor' | 'logic'
 export interface ManualItem {
     title: string
@@ -17,11 +17,7 @@ export interface ManualSection {
 }
 export function buildGlyphSvg(id: GlyphId, size = 48): string {
     const def = GLYPH_MAP[id]
-    const pts: Array<{ x: number; y: number }> = []
-    for (const [a, b] of def.previewEdges) {
-        pts.push(hexToCartesian(a[0], a[1]))
-        pts.push(hexToCartesian(b[0], b[1]))
-    }
+    const pts = def.previewPoints.map(([q, r]) => hexToCartesian(q, r))
     let minX = Infinity
     let maxX = -Infinity
     let minY = Infinity
@@ -32,82 +28,89 @@ export function buildGlyphSvg(id: GlyphId, size = 48): string {
         if (p.y < minY) minY = p.y
         if (p.y > maxY) maxY = p.y
     }
-    const span = Math.max(1, maxX - minX, maxY - minY)
+    const span = Math.max(1.2, maxX - minX, maxY - minY)
     const pad = 8
     const scale = (size - pad * 2) / span
     const cx = (minX + maxX) / 2
     const cy = (minY + maxY) / 2
-    const mapPt = (q: number, r: number): { x: number; y: number } => {
-        const c = hexToCartesian(q, r)
-        return {
-            x: size / 2 + (c.x - cx) * scale,
-            y: size / 2 + (c.y - cy) * scale
-        }
+    const mapped = pts.map((p) => ({
+        x: size / 2 + (p.x - cx) * scale,
+        y: size / 2 + (p.y - cy) * scale
+    }))
+    const mainColor = def.category === 'physics' ? '#8ce0ff' : (def.category === 'logic' ? '#d5b8ff' : (def.category === 'entity' ? '#fff1cb' : '#edd49c'))
+    const segs: string[] = []
+    for (let i = 1; i < mapped.length; i++) {
+        const isLeadOrTail = i === 1 || i === mapped.length - 1
+        const col = isLeadOrTail ? 'rgba(214, 186, 128, 0.55)' : mainColor
+        const w = isLeadOrTail ? 1.6 : 2.6
+        const dash = isLeadOrTail ? ' stroke-dasharray="3 2"' : ''
+        segs.push(`<line x1="${mapped[i - 1].x.toFixed(1)}" y1="${mapped[i - 1].y.toFixed(1)}" x2="${mapped[i].x.toFixed(1)}" y2="${mapped[i].y.toFixed(1)}" stroke="${col}" stroke-width="${w}" stroke-linecap="round"${dash}/>`)
     }
-    const strokeColor = def.category === 'physics' ? '#8ce0ff' : (def.isGate || def.isDiode ? '#d5b8ff' : (def.category === 'entity' ? '#fff1cb' : '#edd49c'))
-    const lines = def.previewEdges
-        .map(([a, b]) => {
-            const pa = mapPt(a[0], a[1])
-            const pb = mapPt(b[0], b[1])
-            return `<line x1="${pa.x.toFixed(1)}" y1="${pa.y.toFixed(1)}" x2="${pb.x.toFixed(1)}" y2="${pb.y.toFixed(1)}" stroke="${strokeColor}" stroke-width="${def.isHollowForm ? 2.4 : 2.0}" stroke-linecap="round"/>`
-        })
-        .join('')
-    const root = mapPt(0, 0)
-    return `<svg viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" class="glyph-svg">${lines}<circle cx="${root.x.toFixed(1)}" cy="${root.y.toFixed(1)}" r="2.8" fill="#ffffff"/></svg>`
+    const pPrev = mapped[mapped.length - 2]
+    const pEnd = mapped[mapped.length - 1]
+    const ang = Math.atan2(pEnd.y - pPrev.y, pEnd.x - pPrev.x)
+    const ah = 4.8
+    const a1x = pEnd.x - Math.cos(ang - 0.55) * ah
+    const a1y = pEnd.y - Math.sin(ang - 0.55) * ah
+    const a2x = pEnd.x - Math.cos(ang + 0.55) * ah
+    const a2y = pEnd.y - Math.sin(ang + 0.55) * ah
+    const arrow = `<polyline points="${a1x.toFixed(1)},${a1y.toFixed(1)} ${pEnd.x.toFixed(1)},${pEnd.y.toFixed(1)} ${a2x.toFixed(1)},${a2y.toFixed(1)}" fill="none" stroke="${mainColor}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`
+    const startDot = `<circle cx="${mapped[0].x.toFixed(1)}" cy="${mapped[0].y.toFixed(1)}" r="2.4" fill="#ffffff"/>`
+    return `<svg viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" class="glyph-svg">${segs.join('')}${arrow}${startDot}</svg>`
 }
 const BASICS_TEXT: Record<Lang, { tab: string; intro: string; items: ManualItem[] }> = {
     'zh-CN': {
-        tab: '核心法则',
-        intro: '星咒由单火种图灵机与统一物理场驱动，不再有写死的法术形态与元素配方表。',
+        tab: '转角法则',
+        intro: '星咒由火种的动态行进轨迹直接驱动，不再识别封闭图形，同一段线从不同方向穿行会施放不同魔法。',
         items: [
-            { title: '单火种与惯性直行', tag: '架构', desc: '每个法术槽永远只运行一颗火种，绝不分裂卡死。导线交叉口火种只沿最直方向穿过，唯一分支来自条件门，循环方向靠单向符文锁定。' },
-            { title: '焦点寄存器', tag: '核心', desc: '火种随身携带一个焦点指针，默认指向法师自己。凝核会创建魔力核并切过去，选焦可切向敌人或造物，归位可切回法师。所有物理算子与感知都作用于当前焦点。' },
-            { title: '魔力池与节拍', tag: '平衡', desc: '实体与物理算子按图形大小消耗法术槽魔力，魔力会自动恢复。魔力不足时火种会在入口短暂蓄能，既保护性能又让回路编排更有策略深度。' },
-            { title: '用逻辑取代触发器', tag: '图灵', desc: '不再需要命中触发或随行触发。发射魔力核后，让火种绕小环持续读取接触度或存续度并接条件门，即可自由拼出命中引爆、沿途放电、近炸空爆与受击反击。' }
+            { title: '最小偏角选路', tag: '寻路', desc: '火种抵达节点后绝不回头，永远优先直行 0 度，其次选 60 度弯，最后选 120 度急折。导线交叉口直行穿行互不串线，侧枝以 60 度斜插主线可天然构成单向汇入环路。' },
+            { title: '直行断词与纯弯道', tag: '词法', desc: '火种每拐一次弯就记入转角缓存，一旦踏上直行边、遇见对称分叉或走到尽头，立刻把连续转角翻译成对应指令执行。仅拐单个 60 度弯就直行视作普通导线，不会误触任何法术。' },
+            { title: '对称分叉即条件门', tag: '分支', desc: '路口没有直行边且左右偏角完全相等时，构成天然的条件分叉口。火种自动弹出栈顶数值，大于 0 拐向左实线分支，小于等于 0 拐向右虚线分支，且分叉本身不计入转角序列。' },
+            { title: '焦点寄存器与魔力', tag: '物理', desc: '火种随身携带焦点指针，默认指向法师自身。凝核会创建魔力核并切焦过去，所有推力、热能、电荷、密实与感知均作用于当前焦点，高耗算子会按魔力自动节拍蓄能。' }
         ]
     },
     'zh-TW': {
-        tab: '核心法則',
-        intro: '星咒由單火種圖靈機與統一物理場驅動，不再有寫死的法術形態與元素配方表。',
+        tab: '轉角法則',
+        intro: '星咒由火種的動態行進軌跡直接驅動，不再辨識封閉圖形，同一段線從不同方向穿行會施放不同魔法。',
         items: [
-            { title: '單火種與慣性直行', tag: '架構', desc: '每個法術槽永遠只運行一顆火種，絕不分裂卡死。導線交叉口火種只沿最直方向穿過，唯一分支來自條件門，循環方向靠單向符文鎖定。' },
-            { title: '焦點暫存器', tag: '核心', desc: '火種隨身攜帶一個焦點指標，預設指向法師自己。凝核會建立魔力核並切過去，選焦可切向敵人或造物，歸位可切回法師。所有物理算子與感知都作用於目前焦點。' },
-            { title: '魔力池與節拍', tag: '平衡', desc: '實體與物理算子按圖形大小消耗法術槽魔力，魔力會自動恢復。魔力不足時火種會在入口短暫蓄能，兼顧流暢度與設計深度。' },
-            { title: '用邏輯取代觸發器', tag: '圖靈', desc: '不再需要命中觸發或隨行觸發。發射魔力核後，讓火種繞小環持續讀取接觸度或存續度並接條件門，即可自由拼出命中引爆與受擊反擊。' }
+            { title: '最小偏角選路', tag: '尋路', desc: '火種抵達節點後絕不回頭，永遠優先直行 0 度，其次選 60 度彎，最後選 120 度急折。導線交叉口直行穿行互不串線，側枝以 60 度斜插主線可天然構成單向匯入環路。' },
+            { title: '直行斷詞與純彎道', tag: '詞法', desc: '火種每拐一次彎就記入轉角快取，一旦踏上直行邊、遇見對稱分叉或走到盡頭，立刻把連續轉角翻譯成對應指令執行。僅拐單個 60 度彎就直行視作普通導線。' },
+            { title: '對稱分叉即條件門', tag: '分支', desc: '路口沒有直行邊且左右偏角完全相等時，構成天然的條件分叉口。火種自動彈出堆疊頂部數值，大於 0 拐向左實線分支，小於等於 0 拐向右虛線分支。' },
+            { title: '焦點暫存器與魔力', tag: '物理', desc: '火種隨身攜帶焦點指標，預設指向法師自身。所有物理算子與感知均作用於目前焦點。' }
         ]
     },
     en: {
-        tab: 'Core Rules',
-        intro: 'StarHex runs on a single-spark Turing machine and a unified physics field with zero hard-coded spell forms.',
+        tab: 'Turn Rules',
+        intro: 'StarHex executes the spark trajectory directly with no closed shapes; traversing the same path in reverse casts a mirror spell.',
         items: [
-            { title: 'Single Spark Inertia', tag: 'Flow', desc: 'Each slot runs exactly one spark that never splits. Sparks go straight through wire junctions, branch only at Gates, and lock loop direction with One-Way glyphs.' },
-            { title: 'Focus Register', tag: 'Core', desc: 'The spark tracks a focus target, defaulting to the wizard. Core creates and focuses an orb, Focus switches to enemies or cores, and Return resets to the wizard.' },
-            { title: 'Mana Pacing', tag: 'Balance', desc: 'Entity and physics operators consume slot mana that regenerates automatically. If mana is low, the spark charges briefly at the glyph entrance.' },
-            { title: 'Logic Over Triggers', tag: 'Turing', desc: 'Poll Contact or Vitality in a loop with Gate to craft impact blasts, flight barrages, proximity mines, or automatic counter-dashes.' }
+            { title: 'Minimal Turn Routing', tag: 'Flow', desc: 'Sparks never backtrack, always preferring 0 degree straight, then 60 degree bends, then 120 degree sharp turns. Straight crossings never collide, and 60 degree merges form natural one-way loops.' },
+            { title: 'Straight Commits Motifs', tag: 'Lexicon', desc: 'Consecutive turns buffer until a straight edge, symmetric fork, or dead end commits them into a command. A single 60 degree bend followed by straight acts purely as routing wire.' },
+            { title: 'Symmetric Fork Branching', tag: 'Branch', desc: 'A junction with no straight exit and equal left-right turn angles pops the stack: positive takes the left solid branch, otherwise the right dashed branch.' },
+            { title: 'Focus and Mana Pacing', tag: 'Physics', desc: 'The spark tracks a focus target defaulting to the wizard. All physics operators and sensors act on the current focus with automatic mana pacing.' }
         ]
     },
     ja: {
-        tab: '基本法則',
-        intro: '星呪は単一火種のチューリング機械と統一物理場で動きます。',
+        tab: '転角法則',
+        intro: '星呪は閉じた図形ではなく火種の動的な進行軌跡そのものを魔法へ翻訳します。',
         items: [
-            { title: '単一火種と直進', tag: '構造', desc: '各スロットの火種は常に一つで分裂しません。交差点では直進し、分岐は条件門、向きは一方通行で制御します。' },
-            { title: '焦点レジスタ', tag: '核心', desc: '物理演算と感知はすべて現在の焦点に作用します。核で魔力核へ移し、帰で術者へ戻せます。' }
+            { title: '最小偏角優先', tag: '進路', desc: '直進が常に最優先で交差しても混線しません。60 度合流で一方通行ループが自然に作れます。' },
+            { title: '直進区切りと対称分岐', tag: '構文', desc: '連続した転角は直進で確定実行されます。直進がなく左右対称に分かれる分岐はスタック値で左右を選びます。' }
         ]
     },
     ko: {
-        tab: '핵심 법칙',
-        intro: '별주는 단일 불씨 튜링 머신과 통합 물리 엔진으로 작동합니다.',
+        tab: '회전각 법칙',
+        intro: '별주는 닫힌 도형 대신 불씨의 동적 이동 궤적 자체를 마법으로 해석합니다.',
         items: [
-            { title: '단일 불씨 직진', tag: '구조', desc: '슬롯마다 불씨는 하나뿐이며 분열하지 않습니다. 교차로에서는 직진하고 조건문과 일방통행으로 흐름을 제어합니다.' },
-            { title: '초점 레지스터', tag: '핵심', desc: '모든 물리 연산과 감지는 현재 초점에 작용합니다. 핵으로 생성물에 맞추고 귀환으로 마법사에게 돌립니다.' }
+            { title: '최소 편각 우선', tag: '경로', desc: '직진이 항상 최우선이라 교차로가 섞이지 않으며 60도 합류로 자연스러운 단방향 순환이 됩니다.' },
+            { title: '직진 확정과 대칭 분기', tag: '문법', desc: '연속 회전은 직선 변을 만나면 명령으로 확정됩니다. 좌우 대칭 갈림길은 스택 값에 따라 좌우를 선택합니다.' }
         ]
     },
     es: {
-        tab: 'Reglas Base',
-        intro: 'StarHex funciona con una sola chispa Turing completa y un campo físico unificado.',
+        tab: 'Reglas de Giro',
+        intro: 'StarHex interpreta directamente la trayectoria dinámica de la chispa sin figuras cerradas.',
         items: [
-            { title: 'Chispa Única', tag: 'Flujo', desc: 'Cada ranura usa una sola chispa sin dividirse. Cruza recto las uniones y solo ramifica en Puertas.' },
-            { title: 'Registro de Foco', tag: 'Base', desc: 'Los operadores físicos y sensores actúan sobre el foco actual, que puedes mover entre el mago, núcleos y enemigos.' }
+            { title: 'Ángulo Mínimo', tag: 'Ruta', desc: 'La chispa prioriza siempre seguir recto, luego giros de 60 grados y finalmente 120 grados.' },
+            { title: 'Bifurcación Simétrica', tag: 'Rama', desc: 'Un cruce sin salida recta y con ángulos iguales a izquierda y derecha consulta la pila para elegir rama.' }
         ]
     }
 }
@@ -178,10 +181,10 @@ const RECIPES_TEXT: Record<Lang, { tab: string; intro: string; items: ManualItem
         tab: '实战配方',
         intro: '点击下方任意配方的载入按钮，即可装入当前槽位试运行与改造。',
         items: [
-            { title: '寻敌爆裂火球', tag: '循环 · 温差爆发', desc: '凝核加热后读取最近敌人角度发射，延迟数格后释放引爆，借单向符文自动循环。', recipeId: 'seeker' },
-            { title: '触碰引爆弹', tag: '条件门 · 逻辑触发', desc: '发射火核后用双条件门轮询接触度与存续度，撞怪瞬间引爆，空放超时则自动结束。', recipeId: 'contact_blast' },
-            { title: '液态感电雷核', tag: '液态 · 自由度导通', desc: '先注一次密实进入液态，再注电荷大幅拓宽击穿半径，自动锁敌发射持续放电。', recipeId: 'liquid_arc' },
-            { title: '极寒脆裂重锤', tag: '负数 · 低温脆裂', desc: '用压入 1 接相减得到负值给核降温，叠加两次密实化为重型冰岩锤，一击冻碎敌人。', recipeId: 'cryo_ram' },
+            { title: '寻敌爆裂火球', tag: '顺角循环 · 温差爆发', desc: '凝核升温后自动锁敌发射，飞行三格直边后释放引爆，尾部以 60 度顺角汇入主线连发。', recipeId: 'seeker' },
+            { title: '触碰引爆弹', tag: '对称分叉 · 巡检触发', desc: '发射火核后用双对称 Y 字分叉轮询接触度与存续度，撞怪瞬间走左枝引爆，空放超时自动结束。', recipeId: 'contact_blast' },
+            { title: '液态感电雷核', tag: '液态 · 自由度导通', desc: '先用密实进入液态，再接锯齿电荷大幅拓宽击穿距离，自动锁敌发射并顺角回环。', recipeId: 'liquid_arc' },
+            { title: '极寒脆裂重锤', tag: '负数 · 低温脆裂', desc: '左120压入 1 接相减得到负值给核制冷，连叠两次密实化为重锤，一击冻碎敌人。', recipeId: 'cryo_ram' },
             { title: '固形护盾闪现', tag: '自身焦点 · 攻防一体', desc: '归位锁定法师自己，先施加密实凝聚一层护盾，再用推力瞬间冲刺脱离怪群。', recipeId: 'solid_dash' },
             { title: '念力抛摔', tag: '敌方焦点 · 隔空施力', desc: '选焦直接锁向最近敌人，直接给敌人施加推力将其猛推撞柱，最后归位。', recipeId: 'telekinesis' }
         ]
@@ -190,10 +193,10 @@ const RECIPES_TEXT: Record<Lang, { tab: string; intro: string; items: ManualItem
         tab: '實戰配方',
         intro: '點擊下方任意配方的載入按鈕，即可裝入目前槽位試運行與改造。',
         items: [
-            { title: '尋敵爆裂火球', tag: '循環 · 溫差爆發', desc: '凝核加熱後讀取最近敵人角度發射，延遲數格後釋放引爆，借單向符文自動循環。', recipeId: 'seeker' },
-            { title: '觸碰引爆彈', tag: '條件門 · 邏輯觸發', desc: '發射火核後用雙條件門輪詢接觸度與存續度，撞怪瞬間引爆，空放超時則自動結束。', recipeId: 'contact_blast' },
-            { title: '液態感電雷核', tag: '液態 · 自由度導通', desc: '先注一次密實進入液態，再注電荷大幅拓寬擊穿半徑，自動鎖敵發射持續放電。', recipeId: 'liquid_arc' },
-            { title: '極寒脆裂重錘', tag: '負數 · 低溫脆裂', desc: '用壓入 1 接相減得到負值給核降溫，疊加兩次密實化為重型冰岩錘。', recipeId: 'cryo_ram' },
+            { title: '尋敵爆裂火球', tag: '順角循環 · 溫差爆發', desc: '凝核升溫後自動鎖敵發射，飛行三格直邊後釋放引爆，尾部以 60 度順角匯入主線連發。', recipeId: 'seeker' },
+            { title: '觸碰引爆彈', tag: '對稱分叉 · 巡檢觸發', desc: '發射火核後用雙對稱 Y 字分叉輪詢接觸度與存續度，撞怪瞬間走左枝引爆。', recipeId: 'contact_blast' },
+            { title: '液態感電雷核', tag: '液態 · 自由度導通', desc: '先用密實進入液態，再接鋸齒電荷大幅拓寬擊穿距離，自動鎖敵發射並順角回環。', recipeId: 'liquid_arc' },
+            { title: '極寒脆裂重錘', tag: '負數 · 低溫脆裂', desc: '左120壓入 1 接相減得到負值給核製冷，連疊兩次密實化為重錘。', recipeId: 'cryo_ram' },
             { title: '固形護盾閃現', tag: '自身焦點 · 攻防一體', desc: '歸位鎖定法師自己，先施加密實凝聚護盾，再用推力瞬間衝刺脫離怪群。', recipeId: 'solid_dash' },
             { title: '念力拋摔', tag: '敵方焦點 · 隔空施力', desc: '選焦直接鎖向最近敵人，直接施加推力將其猛推撞柱，最後歸位。', recipeId: 'telekinesis' }
         ]
@@ -202,9 +205,9 @@ const RECIPES_TEXT: Record<Lang, { tab: string; intro: string; items: ManualItem
         tab: 'Recipes',
         intro: 'Click load on any recipe below to inspect and run it directly in your current slot.',
         items: [
-            { title: 'Seeker Fire Core', tag: 'Loop · Thermal', desc: 'Conjures a hot core, aims at the nearest enemy, launches it, detonates after flight, and loops via One-Way.', recipeId: 'seeker' },
-            { title: 'Contact Detonator', tag: 'Gate · Polling', desc: 'Launches a fire core and polls Contact and Vitality with two Gates to detonate strictly on enemy impact.', recipeId: 'contact_blast' },
-            { title: 'Liquid Arc Core', tag: 'Liquid · Conductivity', desc: 'Adds one Density for liquid conductivity, charges it heavily, and fires a long-range zapping orb.', recipeId: 'liquid_arc' },
+            { title: 'Seeker Fire Core', tag: 'Merge Loop · Thermal', desc: 'Conjures a hot core, aims at the nearest enemy, launches it, detonates after 3 straight steps, and merges back at 60 degrees.', recipeId: 'seeker' },
+            { title: 'Contact Detonator', tag: 'Y-Fork · Polling', desc: 'Launches a fire core and uses two symmetric Y-forks over Contact and Vitality to detonate strictly on impact.', recipeId: 'contact_blast' },
+            { title: 'Liquid Arc Core', tag: 'Liquid · Conductivity', desc: 'Applies liquid Density plus zigzag Charge to stretch lightning range and loops seamlessly.', recipeId: 'liquid_arc' },
             { title: 'Cryo Shatter Ram', tag: 'Negative · Shatter', desc: 'Uses Push 1 and Subtract for negative Heat, stacks Density twice into a heavy ice boulder, and launches.', recipeId: 'cryo_ram' },
             { title: 'Solid Dash Guard', tag: 'Self Focus · Defense', desc: 'Focuses the wizard, applies Density for a shield, then applies Force to dash away.', recipeId: 'solid_dash' },
             { title: 'Telekinetic Throw', tag: 'Enemy Focus · Force', desc: 'Switches focus onto the nearest enemy and shoves them directly with Force before returning.', recipeId: 'telekinesis' }
@@ -214,9 +217,9 @@ const RECIPES_TEXT: Record<Lang, { tab: string; intro: string; items: ManualItem
         tab: '実戦レシピ',
         intro: '下のレシピを現在のスロットへ読み込んで試運転できます。',
         items: [
-            { title: '追尾爆裂火球', tag: '循環', desc: '核を生成して加熱し、敵方向へ飛ばしてから解放で起爆します。', recipeId: 'seeker' },
-            { title: '接触起爆弾', tag: '条件門', desc: '接触度と存続度を監視し、命中した瞬間に解放で爆破します。', recipeId: 'contact_blast' },
-            { title: '液態感電核', tag: '導通', desc: '密度で液体化して電荷を注ぎ、広範囲へ連続放電します。', recipeId: 'liquid_arc' },
+            { title: '追尾爆裂火球', tag: '順角循環', desc: '核を生成して加熱し、敵方向へ飛ばしてから解放で起爆し 60 度合流で循環します。', recipeId: 'seeker' },
+            { title: '接触起爆弾', tag: '対称分岐', desc: '接触度と存続度を対称分岐で監視し、命中した瞬間に解放で爆破します。', recipeId: 'contact_blast' },
+            { title: '液態感電核', tag: '導通', desc: '密度で液体化してジグザグ電荷を注ぎ、広範囲へ連続放電します。', recipeId: 'liquid_arc' },
             { title: '極寒破砕鎚', tag: '破砕', desc: '負の熱で冷却し高密度の氷塊として撃ち出します。', recipeId: 'cryo_ram' },
             { title: '護盾瞬歩', tag: '自己焦点', desc: '術者自身に密度で盾を張り、推力で一気に離脱します。', recipeId: 'solid_dash' },
             { title: '念力投擲', tag: '敵焦点', desc: '最も近い敵に焦点を合わせて直接推力で吹き飛ばします。', recipeId: 'telekinesis' }
@@ -226,9 +229,9 @@ const RECIPES_TEXT: Record<Lang, { tab: string; intro: string; items: ManualItem
         tab: '실전 레시피',
         intro: '아래 레시피를 현재 슬롯에 바로 불러와 시험할 수 있습니다.',
         items: [
-            { title: '추적 폭발 화구', tag: '순환', desc: '핵을 가열해 적 방향으로 발사한 뒤 해방으로 폭파합니다.', recipeId: 'seeker' },
-            { title: '접촉 기폭탄', tag: '조건문', desc: '접촉도와 존속도를 순환 감시하여 적중 순간 폭파합니다.', recipeId: 'contact_blast' },
-            { title: '액체 감전 핵', tag: '도통', desc: '밀도를 한 번 올려 액체화한 뒤 전하를 주입해 장거리 방전합니다.', recipeId: 'liquid_arc' },
+            { title: '추적 폭발 화구', tag: '순각 순환', desc: '핵을 가열해 적 방향으로 발사한 뒤 해방으로 폭파하고 60도 합류로 반복합니다.', recipeId: 'seeker' },
+            { title: '접촉 기폭탄', tag: '대칭 분기', desc: '접촉도와 존속도를 대칭 갈림길로 감시하여 적중 순간 폭파합니다.', recipeId: 'contact_blast' },
+            { title: '액체 감전 핵', tag: '도통', desc: '밀도로 액체화한 뒤 지그재그 전하를 주입해 장거리 방전합니다.', recipeId: 'liquid_arc' },
             { title: '극한 파쇄 망치', tag: '파쇄', desc: '음수 열과 고밀도를 결합해 얼리고 산산조각 냅니다.', recipeId: 'cryo_ram' },
             { title: '보호막 도약', tag: '자신 초점', desc: '마법사 자신에게 보호막을 두르고 추력으로 순식간에 이탈합니다.', recipeId: 'solid_dash' },
             { title: '염력 투척', tag: '적 초점', desc: '가장 가까운 적에게 초점을 옮겨 직접 밀어 날립니다.', recipeId: 'telekinesis' }
@@ -238,9 +241,9 @@ const RECIPES_TEXT: Record<Lang, { tab: string; intro: string; items: ManualItem
         tab: 'Recetas',
         intro: 'Carga cualquiera de estas recetas directamente en tu ranura activa.',
         items: [
-            { title: 'Núcleo Ígneo', tag: 'Bucle', desc: 'Crea y calienta un núcleo, apunta al enemigo más cercano y detona tras volar.', recipeId: 'seeker' },
-            { title: 'Detonador al Contacto', tag: 'Puerta', desc: 'Vigila Contacto y Vitalidad en bucle para liberar la explosión al impactar.', recipeId: 'contact_blast' },
-            { title: 'Núcleo Eléctrico Líquido', tag: 'Conductividad', desc: 'Usa Densidad líquida más Carga para ampliar el alcance de los rayos.', recipeId: 'liquid_arc' },
+            { title: 'Núcleo Ígneo', tag: 'Bucle 60°', desc: 'Crea y calienta un núcleo, apunta al enemigo más cercano y detona tras volar.', recipeId: 'seeker' },
+            { title: 'Detonador al Contacto', tag: 'Bifurcación', desc: 'Vigila Contacto y Vitalidad en bifurcaciones simétricas para detonar al impactar.', recipeId: 'contact_blast' },
+            { title: 'Núcleo Eléctrico Líquido', tag: 'Conductividad', desc: 'Usa Densidad líquida más Carga en zigzag para ampliar el alcance de los rayos.', recipeId: 'liquid_arc' },
             { title: 'Ariete Criogénico', tag: 'Fractura', desc: 'Combina calor negativo con doble densidad para congelar y fracturar enemigos.', recipeId: 'cryo_ram' },
             { title: 'Escudo y Salto', tag: 'Foco Propio', desc: 'Aplica Densidad como escudo sobre el mago y Fuerza para esquivar.', recipeId: 'solid_dash' },
             { title: 'Empuje Telequinético', tag: 'Foco Enemigo', desc: 'Enfoca al enemigo más cercano y lo lanza con Fuerza pura.', recipeId: 'telekinesis' }
@@ -261,9 +264,10 @@ export function getManualSections(): ManualSection[] {
             intro: tCategory(cat),
             items: defs.map((def) => {
                 const info = tGlyph(def.id)
+                const seq = def.turns.map((tc) => tTurn(tc)).join(' → ')
                 return {
                     title: info.name,
-                    tag: `${info.short} · ${t('edgesLabel')} ${def.previewEdges.length}`,
+                    tag: `${info.short} · ${seq}`,
                     desc: info.desc,
                     glyphId: def.id
                 }
