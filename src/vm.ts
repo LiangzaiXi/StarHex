@@ -1164,7 +1164,7 @@ export class SpellThread {
         for (const vk of formMod.vertexKeys) {
             for (const other of this.spell.modulesByVertex.get(vk) ?? []) {
                 if (other.id !== formMod.id && other.triggerKind) {
-                    scanTrigger(other, vk, prevKey)
+                    scanTrigger(other, vk, null)
                 }
             }
             for (const firstNbr of this.spell.wireAdj.get(vk) ?? []) {

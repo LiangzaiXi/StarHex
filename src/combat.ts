@@ -10,6 +10,8 @@ import { ModelController, ModelLibrary, type ModelKey } from './models'
 export type PositionTracker = () => { x: number; z: number; alive: boolean }
 export type PayloadCallback = (payload: PayloadSpec, x: number, z: number, elements: ElementType[], tracker?: PositionTracker) => void
 type EnemyKind = 'wraith' | 'swarmer' | 'acolyte' | 'charger' | 'golem'
+const MAX_PROJECTILES = 180
+const MAX_ENEMY_BOLTS = 80
 interface PillarObstacle {
     x: number
     z: number
@@ -149,6 +151,7 @@ export class CombatArena {
     private enemies: Enemy3D[]
     private iceShellGeo: THREE.SphereGeometry
     private rockGeo: THREE.DodecahedronGeometry
+    private trapGeo: THREE.PlaneGeometry
     private hpBgGeo: THREE.PlaneGeometry
     private hpFillGeo: THREE.PlaneGeometry
     private hpBgMat: THREE.MeshBasicMaterial
@@ -236,6 +239,7 @@ export class CombatArena {
         ]
         this.iceShellGeo = new THREE.SphereGeometry(0.95, 16, 14)
         this.rockGeo = new THREE.DodecahedronGeometry(0.8, 0)
+        this.trapGeo = new THREE.PlaneGeometry(1, 1)
         this.hpBgGeo = new THREE.PlaneGeometry(1.36, 0.16)
         this.hpFillGeo = new THREE.PlaneGeometry(1.3, 0.11)
         this.hpBgMat = new THREE.MeshBasicMaterial({ color: 0x0b0f1a, transparent: true, opacity: 0.78, depthTest: false })
@@ -654,7 +658,7 @@ export class CombatArena {
     castSpell(ev: SpellCastEvent, origin?: { x: number; z: number }, onPayload?: PayloadCallback, powerScale = 1): void {
         const scaledEv: SpellCastEvent = powerScale === 1 ? ev : {
             ...ev,
-            power: Number((ev.power * powerScale).toFixed(2)),
+            power: Number((ev.power * powerScale).toFixed(4)),
             area: Number((ev.area * (0.65 + powerScale * 0.35)).toFixed(2))
         }
         const ox = origin ? origin.x : this.px
@@ -775,6 +779,12 @@ export class CombatArena {
         return false
     }
     private spawnBolt(ox: number, oz: number, angle: number, ev: SpellCastEvent, onPayload?: PayloadCallback): void {
+        while (this.projectiles.length >= MAX_PROJECTILES) {
+            const oldest = this.projectiles.shift()!
+            oldest.riderState.alive = false
+            this.scene.remove(oldest.mesh)
+            for (const m of oldest.mats) m.dispose()
+        }
         const sc = Math.min(2.2, 0.85 + (ev.size - 1) * 0.42 + ev.power * 0.14)
         const built = this.vfx.createBoltVisual(ev.fusion, sc)
         const sx = ox + Math.cos(angle) * 0.85
@@ -810,6 +820,11 @@ export class CombatArena {
         this.firePayloads(ev.payloads, 'ride', sx, sz, ev.elements, onPayload, () => riderState)
     }
     private spawnEnemyBolt(sx: number, sz: number, angle: number, dmg: number): void {
+        while (this.enemyBolts.length >= MAX_ENEMY_BOLTS) {
+            const oldest = this.enemyBolts.shift()!
+            this.scene.remove(oldest.mesh)
+            for (const m of oldest.mats) m.dispose()
+        }
         const built = this.vfx.createEnemyBoltVisual()
         built.group.position.set(sx, 1.15, sz)
         this.scene.add(built.group)
@@ -942,8 +957,9 @@ export class CombatArena {
         const group = new THREE.Group()
         group.position.set(x, 0.09, z)
         const vortexMat = this.vfx.createVortexMaterial(ev.fusion, 0.78, 2.4)
-        const plane = new THREE.Mesh(new THREE.PlaneGeometry(radius * 2.3, radius * 2.3), vortexMat)
+        const plane = new THREE.Mesh(this.trapGeo, vortexMat)
         plane.rotation.x = -Math.PI / 2
+        plane.scale.setScalar(radius * 2.3)
         group.add(plane)
         this.scene.add(group)
         sfx.play('trap', 0.9, 0.96)

@@ -15,7 +15,35 @@ interface SubThreadInstance {
   stopOnDeadTracker: boolean
   depth: number
 }
+interface PendingSpawn {
+  slot: SlotKey
+  compiled: CompiledSpell
+  pl: PayloadSpec
+  x: number
+  z: number
+  elements: ElementType[]
+  depth: number
+  tracker?: PositionTracker
+}
+interface PreviewSubThread {
+  thread: SpellThread
+  depth: number
+  remainingEdges: number | null
+}
+interface PendingPreviewSpawn {
+  slot: SlotKey
+  compiled: CompiledSpell
+  pl: PayloadSpec
+  elements: ElementType[]
+  depth: number
+}
 const COMBAT_EDGES_PER_SEC = 18
+const MAX_SUB_THREADS = 120
+const MAX_NEST_DEPTH = 50
+const MAX_SPAWNS_PER_FRAME = 20
+const MAX_CASTS_PER_FRAME = 40
+const MAX_SUB_PULSES = 64
+const RIDE_EDGE_BUDGET = 43.2
 const prepView = document.getElementById('prepView') as HTMLElement
 const combatView = document.getElementById('combatView') as HTMLElement
 const modePrepBtn = document.getElementById('modePrepBtn') as HTMLButtonElement
@@ -70,6 +98,12 @@ const compiledMap: Record<SlotKey, CompiledSpell> = {
 }
 const threads = new Map<SlotKey, SpellThread>()
 const subThreads: SubThreadInstance[] = []
+const pendingSpawns: PendingSpawn[] = []
+const previewSubThreads: PreviewSubThread[] = []
+const pendingPreviewSpawns: PendingPreviewSpawn[] = []
+let castsThisFrame = 0
+let spawnsThisFrame = 0
+let previewSpawnsThisFrame = 0
 let activeSlot: SlotKey = 'S1'
 let rebindingSlot: SlotKey | null = null
 let mode: AppMode = 'prep'
@@ -102,35 +136,115 @@ window.addEventListener('keydown', () => {
   sfx.unlock()
 }, { passive: true })
 const getPreviewSpeed = (): number => 7.5 * speedSteps[speedIndex]
+const hasActivePreview = (): boolean => Boolean((previewThread && previewThread.active) || previewSubThreads.length > 0 || pendingPreviewSpawns.length > 0)
 const formatCastSummary = (ev: SpellCastEvent | null): string => {
   if (!ev) return t('actNone')
   const sizeTag = ev.size > 1 ? `·${ev.size}` : ''
   const splitTag = ev.split > 1 ? ` x${ev.split}` : ''
   return `${tFusion(ev.fusion)} · ${tForm(ev.form)}${sizeTag}${splitTag}`
 }
-const spawnPayloadThread = (slot: SlotKey, compiled: CompiledSpell, pl: PayloadSpec, x: number, z: number, elements: ElementType[], depth: number, tracker?: PositionTracker): void => {
-  const maxPulses = 999999
-  const sub = new SpellThread(slot, compiled, COMBAT_EDGES_PER_SEC, false, pl.entryKey, pl.fromKey, elements, maxPulses, pl.immediate)
-  const inst: SubThreadInstance = {
-    thread: sub,
-    origin: { x, z },
-    tracker,
-    stopOnDeadTracker: pl.kind === 'ride',
+const queuePreviewPayload = (slot: SlotKey, compiled: CompiledSpell, pl: PayloadSpec, elements: ElementType[], depth: number): void => {
+  if (depth > MAX_NEST_DEPTH) return
+  if (previewSpawnsThisFrame >= MAX_SPAWNS_PER_FRAME) return
+  if (previewSubThreads.length + pendingPreviewSpawns.length >= MAX_SUB_THREADS) return
+  previewSpawnsThisFrame++
+  pendingPreviewSpawns.push({
+    slot,
+    compiled,
+    pl,
+    elements: [...elements],
     depth
-  }
-  sub.init(arena.getState(), (subEv) => {
-    dispatchCastToArena(slot, compiled, subEv, { x: inst.origin.x, z: inst.origin.z }, depth)
   })
-  if (sub.active) {
-    subThreads.push(inst)
+}
+const handlePreviewCast = (slot: SlotKey, compiled: CompiledSpell, ev: SpellCastEvent, depth: number): void => {
+  previewLastCast = ev
+  if (ev.form === 'shield') return
+  for (const pl of ev.payloads) {
+    if (ev.form === 'bolt') {
+      queuePreviewPayload(slot, compiled, pl, ev.elements, depth + 1)
+    } else if (ev.form === 'beam' || ev.form === 'nova') {
+      if (pl.kind === 'hit' || pl.kind === 'expire') queuePreviewPayload(slot, compiled, pl, ev.elements, depth + 1)
+    } else if (ev.form === 'chain') {
+      if (pl.kind === 'hit') queuePreviewPayload(slot, compiled, pl, ev.elements, depth + 1)
+    } else if (ev.form === 'trap' || ev.form === 'dash') {
+      if (pl.kind === 'expire') queuePreviewPayload(slot, compiled, pl, ev.elements, depth + 1)
+    }
   }
 }
+const flushPreviewSpawns = (): void => {
+  if (pendingPreviewSpawns.length === 0) return
+  const batch = pendingPreviewSpawns.splice(0, MAX_SPAWNS_PER_FRAME)
+  for (const item of batch) {
+    if (previewSubThreads.length >= MAX_SUB_THREADS) break
+    const sub = new SpellThread(item.slot, item.compiled, getPreviewSpeed(), false, item.pl.entryKey, item.pl.fromKey, item.elements, MAX_SUB_PULSES, item.pl.immediate)
+    sub.init(
+      dummyPrepState,
+      (subEv) => handlePreviewCast(item.slot, item.compiled, subEv, item.depth),
+      (id, pt) => editor.triggerPulse(id, pt)
+    )
+    if (sub.active) {
+      previewSubThreads.push({
+        thread: sub,
+        depth: item.depth,
+        remainingEdges: item.pl.kind === 'ride' ? RIDE_EDGE_BUDGET : null
+      })
+    }
+  }
+}
+const spawnPayloadThread = (slot: SlotKey, compiled: CompiledSpell, pl: PayloadSpec, x: number, z: number, elements: ElementType[], depth: number, tracker?: PositionTracker): void => {
+  if (depth > MAX_NEST_DEPTH) return
+  if (spawnsThisFrame >= MAX_SPAWNS_PER_FRAME) return
+  if (subThreads.length + pendingSpawns.length >= MAX_SUB_THREADS) return
+  spawnsThisFrame++
+  pendingSpawns.push({
+    slot,
+    compiled,
+    pl,
+    x,
+    z,
+    elements: [...elements],
+    depth,
+    tracker
+  })
+}
 const dispatchCastToArena = (slot: SlotKey, compiled: CompiledSpell, ev: SpellCastEvent, origin?: { x: number; z: number }, depth = 0): void => {
+  if (castsThisFrame >= MAX_CASTS_PER_FRAME) return
+  castsThisFrame++
   const n = Math.max(1, depth + 1)
   const powerScale = 1 / n
   arena.castSpell(ev, origin, (pl, hx, hz, els, tracker) => {
     spawnPayloadThread(slot, compiled, pl, hx, hz, els, depth + 1, tracker)
   }, powerScale)
+}
+const flushPendingSpawns = (state: ArenaState): void => {
+  if (pendingSpawns.length === 0) return
+  const batch = pendingSpawns.splice(0, MAX_SPAWNS_PER_FRAME)
+  for (const item of batch) {
+    if (subThreads.length >= MAX_SUB_THREADS) break
+    let ox = item.x
+    let oz = item.z
+    const stopOnDeadTracker = item.pl.kind === 'ride'
+    if (item.tracker) {
+      const pos = item.tracker()
+      if (stopOnDeadTracker && !pos.alive) continue
+      ox = pos.x
+      oz = pos.z
+    }
+    const sub = new SpellThread(item.slot, item.compiled, COMBAT_EDGES_PER_SEC, false, item.pl.entryKey, item.pl.fromKey, item.elements, MAX_SUB_PULSES, item.pl.immediate)
+    const inst: SubThreadInstance = {
+      thread: sub,
+      origin: { x: ox, z: oz },
+      tracker: item.tracker,
+      stopOnDeadTracker,
+      depth: item.depth
+    }
+    sub.init(state, (subEv) => {
+      dispatchCastToArena(item.slot, item.compiled, subEv, { x: inst.origin.x, z: inst.origin.z }, item.depth)
+    })
+    if (sub.active) {
+      subThreads.push(inst)
+    }
+  }
 }
 const updateBindButton = (): void => {
   document.body.dataset.rebinding = rebindingSlot ? '1' : ''
@@ -147,23 +261,25 @@ const setRebindingSlot = (slot: SlotKey | null): void => {
   updateBindButton()
 }
 const updatePreviewHud = (): void => {
-  const isRunning = Boolean(previewThread && previewThread.active && !previewPaused)
+  const hasActive = hasActivePreview()
+  const isRunning = hasActive && !previewPaused
   runBtnLabel.textContent = isRunning ? t('pauseBtn') : t('runBtn')
   runBtn.classList.toggle('running', isRunning)
   if (isRunning) {
     prepStatusText.textContent = t('statusRun')
-  } else if (previewThread && previewThread.active && previewPaused) {
+  } else if (hasActive && previewPaused) {
     prepStatusText.textContent = t('statusPause')
   } else if (previewFinished) {
     prepStatusText.textContent = t('statusDone')
   } else {
     prepStatusText.textContent = t('statusIdle')
   }
-  const stackItems = previewThread ? previewThread.stack.slice(-6).map((n) => Number(n.toFixed(2))).join(' , ') : ''
+  const activeRunner = (previewThread && previewThread.active) ? previewThread : (previewSubThreads[0]?.thread ?? previewThread)
+  const stackItems = activeRunner ? activeRunner.stack.slice(-6).map((n) => Number(n.toFixed(2))).join(' , ') : ''
   prepStackText.textContent = `${t('stack')} ${stackItems || t('empty')}`
   let pouchLabel = t('empty')
-  if (previewThread) {
-    const p = previewThread.pouch
+  if (activeRunner) {
+    const p = activeRunner.pouch
     const parts: string[] = []
     if (p.elements.length > 0) parts.push(tFusion(resolveFusion(p.elements).fusion))
     if (p.split > 1) parts.push(`x${p.split}`)
@@ -303,6 +419,8 @@ const migrateDefaultNames = (prev: Lang, next: Lang): void => {
 }
 const stopPreview = (): void => {
   previewThread = null
+  previewSubThreads.length = 0
+  pendingPreviewSpawns.length = 0
   previewPaused = false
   previewFinished = false
   previewLastCast = null
@@ -312,7 +430,9 @@ const stopPreview = (): void => {
 const cyclePreviewSpeed = (): void => {
   speedIndex = (speedIndex + 1) % speedSteps.length
   speedBtnLabel.textContent = `${speedSteps[speedIndex]}x`
-  if (previewThread) previewThread.edgesPerSec = getPreviewSpeed()
+  const nextSpeed = getPreviewSpeed()
+  if (previewThread) previewThread.edgesPerSec = nextSpeed
+  for (const sub of previewSubThreads) sub.thread.edgesPerSec = nextSpeed
 }
 let prevEdgeCount = grimoire[activeSlot].edges.length
 const editor = new HexEditor(
@@ -329,8 +449,10 @@ const editor = new HexEditor(
     compiledMap[activeSlot] = compiled
     inkText.textContent = `${t('ink')} ${compiled.inkCost}`
     saveGrimoire(grimoire)
-    if (previewThread) {
+    if (previewThread || previewSubThreads.length > 0 || pendingPreviewSpawns.length > 0) {
       previewThread = null
+      previewSubThreads.length = 0
+      pendingPreviewSpawns.length = 0
       previewPaused = false
       previewFinished = false
       previewLastCast = null
@@ -342,7 +464,7 @@ const editor = new HexEditor(
   }
 )
 const togglePreviewRun = (): void => {
-  if (previewThread && previewThread.active) {
+  if (hasActivePreview()) {
     previewPaused = !previewPaused
     updatePreviewHud()
     return
@@ -350,32 +472,72 @@ const togglePreviewRun = (): void => {
   const compiled = compiledMap[activeSlot]
   if (!compiled.startKey) return
   editor.clearEffects()
+  previewSubThreads.length = 0
+  pendingPreviewSpawns.length = 0
+  previewSpawnsThisFrame = 0
   previewLastCast = null
   previewFinished = false
   previewPaused = false
-  previewThread = new SpellThread(activeSlot, compiled, getPreviewSpeed(), true)
+  previewThread = new SpellThread(activeSlot, compiled, getPreviewSpeed(), false)
+  previewThread.init(
+    dummyPrepState,
+    (ev) => handlePreviewCast(activeSlot, compiled, ev, 0),
+    (id, pt) => editor.triggerPulse(id, pt)
+  )
+  if (!hasActivePreview()) previewFinished = true
   updatePreviewHud()
 }
 const stepPreviewOnce = (): void => {
   const compiled = compiledMap[activeSlot]
   if (!compiled.startKey) return
-  if (!previewThread || !previewThread.active) {
+  previewSpawnsThisFrame = 0
+  if (!hasActivePreview()) {
     editor.clearEffects()
+    previewSubThreads.length = 0
+    pendingPreviewSpawns.length = 0
     previewLastCast = null
     previewFinished = false
-    previewThread = new SpellThread(activeSlot, compiled, getPreviewSpeed(), true)
+    previewPaused = true
+    previewThread = new SpellThread(activeSlot, compiled, getPreviewSpeed(), false)
+    previewThread.init(
+      dummyPrepState,
+      (ev) => handlePreviewCast(activeSlot, compiled, ev, 0),
+      (id, pt) => editor.triggerPulse(id, pt)
+    )
+    flushPreviewSpawns()
+    if (!hasActivePreview()) previewFinished = true
+    updatePreviewHud()
+    return
   }
   previewPaused = true
-  previewThread.stepOnce(
-    dummyPrepState,
-    (ev) => {
-      previewLastCast = ev
-    },
-    (id, pt) => {
-      editor.triggerPulse(id, pt)
+  flushPreviewSpawns()
+  if (previewThread && previewThread.active) {
+    previewThread.stepOnce(
+      dummyPrepState,
+      (ev) => handlePreviewCast(activeSlot, compiled, ev, 0),
+      (id, pt) => editor.triggerPulse(id, pt)
+    )
+  }
+  for (let i = previewSubThreads.length - 1; i >= 0; i--) {
+    const sub = previewSubThreads[i]
+    if (sub.remainingEdges !== null) {
+      sub.remainingEdges -= 1
+      if (sub.remainingEdges <= 0) {
+        sub.thread.active = false
+        previewSubThreads.splice(i, 1)
+        continue
+      }
     }
-  )
-  if (!previewThread.active) previewFinished = true
+    const subCompiled = compiledMap[sub.thread.slot]
+    sub.thread.stepOnce(
+      dummyPrepState,
+      (ev) => handlePreviewCast(sub.thread.slot, subCompiled, ev, sub.depth),
+      (id, pt) => editor.triggerPulse(id, pt)
+    )
+    if (!sub.thread.active) previewSubThreads.splice(i, 1)
+  }
+  flushPreviewSpawns()
+  if (!hasActivePreview()) previewFinished = true
   updatePreviewHud()
 }
 const setTool = (tool: EditorTool): void => {
@@ -397,6 +559,7 @@ const setMode = (nextMode: AppMode): void => {
     arena.setRunning(false)
     threads.clear()
     subThreads.length = 0
+    pendingSpawns.length = 0
     updateSlotButtons()
     editor.resize()
   } else {
@@ -424,6 +587,7 @@ const resetAllPresets = (): void => {
   }
   threads.clear()
   subThreads.length = 0
+  pendingSpawns.length = 0
   saveGrimoire(grimoire)
   selectSlot(activeSlot)
 }
@@ -463,6 +627,7 @@ document.getElementById('backPrepBtn')!.addEventListener('click', () => setMode(
 document.getElementById('restartBattleBtn')!.addEventListener('click', () => {
   threads.clear()
   subThreads.length = 0
+  pendingSpawns.length = 0
   arena.resetBattle()
   updateSlotButtons()
 })
@@ -666,25 +831,56 @@ const loop = (now: number): void => {
   const dt = Math.min(0.05, (now - lastTime) / 1000)
   lastTime = now
   if (mode === 'prep') {
-    if (previewThread && previewThread.active && !previewPaused) {
-      previewThread.step(
-        dt,
-        dummyPrepState,
-        (ev) => {
-          previewLastCast = ev
-        },
-        (id, pt) => {
-          editor.triggerPulse(id, pt)
+    previewSpawnsThisFrame = 0
+    if (hasActivePreview() && !previewPaused) {
+      flushPreviewSpawns()
+      if (previewThread && previewThread.active) {
+        previewThread.step(
+          dt,
+          dummyPrepState,
+          (ev) => handlePreviewCast(activeSlot, compiledMap[activeSlot], ev, 0),
+          (id, pt) => editor.triggerPulse(id, pt)
+        )
+      }
+      const edgeStep = dt * getPreviewSpeed()
+      for (let i = previewSubThreads.length - 1; i >= 0; i--) {
+        const sub = previewSubThreads[i]
+        if (sub.remainingEdges !== null) {
+          sub.remainingEdges -= edgeStep
+          if (sub.remainingEdges <= 0) {
+            sub.thread.active = false
+            previewSubThreads.splice(i, 1)
+            continue
+          }
         }
-      )
-      if (!previewThread.active) previewFinished = true
+        const subCompiled = compiledMap[sub.thread.slot]
+        sub.thread.step(
+          dt,
+          dummyPrepState,
+          (ev) => handlePreviewCast(sub.thread.slot, subCompiled, ev, sub.depth),
+          (id, pt) => editor.triggerPulse(id, pt)
+        )
+        if (!sub.thread.active) previewSubThreads.splice(i, 1)
+      }
+      if (!hasActivePreview()) previewFinished = true
       updatePreviewHud()
     }
     const sparks = previewThread && previewThread.active ? previewThread.getSparkStates() : []
+    for (const sub of previewSubThreads) {
+      if (sparks.length >= 160) break
+      if (!sub.thread.active) continue
+      for (const sv of sub.thread.getSparkStates()) {
+        sparks.push(sv)
+        if (sparks.length >= 160) break
+      }
+    }
     editor.render(dt, sparks)
   } else {
+    castsThisFrame = 0
+    spawnsThisFrame = 0
     arena.update(dt)
     const state = arena.getState()
+    flushPendingSpawns(state)
     let changed = false
     for (const [slot, th] of threads) {
       const wasActive = th.active

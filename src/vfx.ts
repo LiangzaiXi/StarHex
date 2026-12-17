@@ -56,6 +56,7 @@ interface BoltStrand {
     widthEnd: number
 }
 const FLASH_POOL_SIZE = 6
+const MAX_EFFECTS = 70
 const UP_AXIS = new THREE.Vector3(0, 1, 0)
 const NOISE_GLSL = `float hash21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float vnoise(vec2 p){vec2 i=floor(p);vec2 f=fract(p);f=f*f*(3.0-2.0*f);float a=hash21(i);float b=hash21(i+vec2(1.0,0.0));float c=hash21(i+vec2(0.0,1.0));float d=hash21(i+vec2(1.0,1.0));return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);}
@@ -252,6 +253,14 @@ export class VfxSystem {
             this.scene.add(light)
             this.lightPool.push({ light, active: false, age: 0, maxAge: 1, peak: 0 })
         }
+    }
+    private pushEffect(ef: TimedEffect): void {
+        while (this.effects.length >= MAX_EFFECTS) {
+            const oldest = this.effects.shift()!
+            this.scene.remove(oldest.object)
+            oldest.onDispose()
+        }
+        this.effects.push(ef)
     }
     prewarm(renderer: THREE.WebGLRenderer, camera: THREE.Camera, target: THREE.WebGLRenderTarget | null): void {
         const group = new THREE.Group()
@@ -569,7 +578,7 @@ export class VfxSystem {
         mesh.position.set(sx + Math.cos(angle) * (length * 0.5), 0.06, sz + Math.sin(angle) * (length * 0.5))
         mesh.scale.set(length, width, 1)
         this.scene.add(mesh)
-        this.effects.push({
+        this.pushEffect({
             object: mesh,
             age: 0,
             maxAge: duration,
@@ -788,7 +797,7 @@ export class VfxSystem {
         this.spawnFlash(ex, 1.4, ez, pal.light, 4.4, 15, 0.34)
         this.emitElementalBurst(sx, 1.05, sz, fusion, 6, 0.7)
         this.emitElementalBurst(ex, 1.05, ez, fusion, 12, 1.1)
-        this.effects.push({
+        this.pushEffect({
             object: group,
             age: 0,
             maxAge: 0.36,
@@ -977,7 +986,7 @@ export class VfxSystem {
                 drag: 4.5
             })
         }
-        this.effects.push({
+        this.pushEffect({
             object: root,
             age: 0,
             maxAge: 0.24,
@@ -1112,7 +1121,7 @@ export class VfxSystem {
                 gravity: -0.6
             })
         }
-        this.effects.push({
+        this.pushEffect({
             object: group,
             age: 0,
             maxAge: 0.54,
@@ -1174,7 +1183,7 @@ export class VfxSystem {
         this.scene.add(group)
         this.spawnFlash(x, 1.3, z, pal.light, 3.8, 11, 0.32)
         this.emitElementalBurst(x, 0.8, z, fusion, 10, 0.85)
-        this.effects.push({
+        this.pushEffect({
             object: group,
             age: 0,
             maxAge: 0.44,
