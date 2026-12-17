@@ -116,13 +116,13 @@ const checkTutorialGoal = (): void => {
   if (stepId === 'step1') {
     ok = ex.has('ENT_CORE') && ex.has('PHY_HEAT') && ex.has('PHY_FORCE')
   } else if (stepId === 'step2') {
-    ok = previewThread.usedFork && ex.has('SEN_TOUCH') && ex.has('ENT_RELEASE')
+    ok = (previewThread.usedFork || previewThread.usedSteer) && (ex.has('CTL_LEFT') || ex.has('CTL_RIGHT') || ex.has('SEN_TOUCH'))
   } else if (stepId === 'step3') {
-    ok = ex.has('ENT_CORE') && ex.has('PHY_SOLID') && ex.has('PHY_CHARGE')
+    ok = ex.has('ENT_CORE') && ex.has('PHY_CHARGE') && ex.has('ENT_RELEASE')
   } else if (stepId === 'step4') {
-    ok = ex.has('ENT_HOME') && (ex.has('PHY_SOLID') || ex.has('PHY_FORCE'))
+    ok = ex.has('PHY_VITAL') && (ex.has('PHY_TIME') || ex.has('PHY_SOLID'))
   } else if (stepId === 'step5') {
-    ok = comp.hasLoop && ex.size >= 3
+    ok = comp.hasLoop && ex.has('ENT_CORE') && ex.has('PHY_VITAL')
   }
   if (ok && !completedSteps.has(stepId)) {
     completedSteps.add(stepId)
@@ -196,9 +196,10 @@ const updatePreviewHud = (): void => {
     prepStatusText.textContent = t('statusIdle')
   }
   const stackItems = previewThread ? previewThread.stack.slice(-6).map((n) => Number(n.toFixed(2))).join(' , ') : ''
-  prepStackText.textContent = `${t('stack')} ${stackItems || t('empty')}`
+  const steerTag = previewThread && previewThread.steer !== 0 ? ` · ${tGlyph(previewThread.steer < 0 ? 'CTL_LEFT' : 'CTL_RIGHT').short}` : ''
+  prepStackText.textContent = `${t('stack')} ${stackItems || t('empty')}${steerTag}`
   const snap = previewThread ? previewBridge.getFocus(previewThread.focusId) : previewBridge.getFocus(0)
-  const focusState = `${tFocusKind(snap.kind)} · T${Math.round(snap.heat)} Q${Math.round(snap.charge)} D${Number(snap.density.toFixed(1))}`
+  const focusState = `${tFocusKind(snap.kind)} · T${Math.round(snap.heat)} Q${Math.round(snap.charge)} D${Number(snap.density.toFixed(1))} V${Math.round(snap.vital)} S${Number(snap.timeScale.toFixed(1))}`
   prepPouchText.textContent = `${t('pouch')} ${focusState}`
   prepActText.textContent = `${t('lastAct')} ${formatActionSummary(previewLastAction)}`
 }

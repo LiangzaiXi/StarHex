@@ -18,235 +18,234 @@ export interface ManualSection {
 export function buildGlyphSvg(id: GlyphId, size = 48): string {
     const def = GLYPH_MAP[id]
     const pts = def.previewPoints.map(([q, r]) => hexToCartesian(q, r))
-    let minX = Infinity
-    let maxX = -Infinity
-    let minY = Infinity
-    let maxY = -Infinity
+    const refA = { x: pts[0].x - 0.85, y: pts[0].y }
+    let minX = refA.x
+    let maxX = pts[0].x
+    let minY = pts[0].y
+    let maxY = pts[0].y
     for (const p of pts) {
         if (p.x < minX) minX = p.x
         if (p.x > maxX) maxX = p.x
         if (p.y < minY) minY = p.y
         if (p.y > maxY) maxY = p.y
     }
-    const span = Math.max(1.2, maxX - minX, maxY - minY)
+    const span = Math.max(1.4, maxX - minX, maxY - minY)
     const pad = 8
     const scale = (size - pad * 2) / span
     const cx = (minX + maxX) / 2
     const cy = (minY + maxY) / 2
-    const mapped = pts.map((p) => ({
+    const mapPt = (p: { x: number; y: number }): { x: number; y: number } => ({
         x: size / 2 + (p.x - cx) * scale,
         y: size / 2 + (p.y - cy) * scale
-    }))
+    })
+    const mappedRef = mapPt(refA)
+    const mapped = pts.map(mapPt)
     const mainColor = def.category === 'physics' ? '#8ce0ff' : (def.category === 'logic' ? '#d5b8ff' : (def.category === 'entity' ? '#fff1cb' : '#edd49c'))
-    const segs: string[] = []
-    for (let i = 1; i < mapped.length; i++) {
-        const isLeadOrTail = i === 1 || i === mapped.length - 1
-        const col = isLeadOrTail ? 'rgba(214, 186, 128, 0.55)' : mainColor
-        const w = isLeadOrTail ? 1.6 : 2.6
-        const dash = isLeadOrTail ? ' stroke-dasharray="3 2"' : ''
-        segs.push(`<line x1="${mapped[i - 1].x.toFixed(1)}" y1="${mapped[i - 1].y.toFixed(1)}" x2="${mapped[i].x.toFixed(1)}" y2="${mapped[i].y.toFixed(1)}" stroke="${col}" stroke-width="${w}" stroke-linecap="round"${dash}/>`)
-    }
-    const pPrev = mapped[mapped.length - 2]
-    const pEnd = mapped[mapped.length - 1]
-    const ang = Math.atan2(pEnd.y - pPrev.y, pEnd.x - pPrev.x)
+    const refLine = `<line x1="${mappedRef.x.toFixed(1)}" y1="${mappedRef.y.toFixed(1)}" x2="${mapped[0].x.toFixed(1)}" y2="${mapped[0].y.toFixed(1)}" stroke="rgba(214, 186, 128, 0.35)" stroke-width="1.4" stroke-dasharray="2 2"/>`
+    const seg1 = `<line x1="${mapped[0].x.toFixed(1)}" y1="${mapped[0].y.toFixed(1)}" x2="${mapped[1].x.toFixed(1)}" y2="${mapped[1].y.toFixed(1)}" stroke="${mainColor}" stroke-width="2.6" stroke-linecap="round"/>`
+    const seg2 = `<line x1="${mapped[1].x.toFixed(1)}" y1="${mapped[1].y.toFixed(1)}" x2="${mapped[2].x.toFixed(1)}" y2="${mapped[2].y.toFixed(1)}" stroke="${mainColor}" stroke-width="2.6" stroke-linecap="round"/>`
+    const ang = Math.atan2(mapped[2].y - mapped[1].y, mapped[2].x - mapped[1].x)
     const ah = 4.8
-    const a1x = pEnd.x - Math.cos(ang - 0.55) * ah
-    const a1y = pEnd.y - Math.sin(ang - 0.55) * ah
-    const a2x = pEnd.x - Math.cos(ang + 0.55) * ah
-    const a2y = pEnd.y - Math.sin(ang + 0.55) * ah
-    const arrow = `<polyline points="${a1x.toFixed(1)},${a1y.toFixed(1)} ${pEnd.x.toFixed(1)},${pEnd.y.toFixed(1)} ${a2x.toFixed(1)},${a2y.toFixed(1)}" fill="none" stroke="${mainColor}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`
+    const a1x = mapped[2].x - Math.cos(ang - 0.55) * ah
+    const a1y = mapped[2].y - Math.sin(ang - 0.55) * ah
+    const a2x = mapped[2].x - Math.cos(ang + 0.55) * ah
+    const a2y = mapped[2].y - Math.sin(ang + 0.55) * ah
+    const arrow = `<polyline points="${a1x.toFixed(1)},${a1y.toFixed(1)} ${mapped[2].x.toFixed(1)},${mapped[2].y.toFixed(1)} ${a2x.toFixed(1)},${a2y.toFixed(1)}" fill="none" stroke="${mainColor}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`
     const startDot = `<circle cx="${mapped[0].x.toFixed(1)}" cy="${mapped[0].y.toFixed(1)}" r="2.4" fill="#ffffff"/>`
-    return `<svg viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" class="glyph-svg">${segs.join('')}${arrow}${startDot}</svg>`
+    return `<svg viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" class="glyph-svg">${refLine}${seg1}${seg2}${arrow}${startDot}</svg>`
 }
 const BASICS_TEXT: Record<Lang, { tab: string; intro: string; items: ManualItem[] }> = {
     'zh-CN': {
-        tab: '转角法则',
-        intro: '星咒由火种的动态行进轨迹直接驱动，不再识别封闭图形，同一段线从不同方向穿行会施放不同魔法。',
+        tab: '两步法则',
+        intro: '星咒采用定长两步指令流架构，不分导线模式与读词模式，取消一切头尾空边，每迈满两步立刻解码执行一条指令。',
         items: [
-            { title: '最小偏角选路', tag: '寻路', desc: '火种抵达节点后绝不回头，永远优先直行 0 度，其次选 60 度弯，最后选 120 度急折。导线交叉口直行穿行互不串线，侧枝以 60 度斜插主线可天然构成单向汇入环路。' },
-            { title: '直行断词与纯弯道', tag: '词法', desc: '火种每拐一次弯就记入转角缓存，一旦踏上直行边、遇见对称分叉或走到尽头，立刻把连续转角翻译成对应指令执行。仅拐单个 60 度弯就直行视作普通导线，不会误触任何法术。' },
-            { title: '对称分叉即条件门', tag: '分支', desc: '路口没有直行边且左右偏角完全相等时，构成天然的条件分叉口。火种自动弹出栈顶数值，大于 0 拐向左实线分支，小于等于 0 拐向右虚线分支，且分叉本身不计入转角序列。' },
-            { title: '焦点寄存器与魔力', tag: '物理', desc: '火种随身携带焦点指针，默认指向法师自身。凝核会创建魔力核并切焦过去，所有推力、热能、电荷、密实与感知均作用于当前焦点，高耗算子会按魔力自动节拍蓄能。' }
+            { title: '定长两步全覆盖指令流', tag: '架构', desc: '每步有直行、左60、右60、左120、右120五种偏转，两两组合形成完整二十五条操作码。起点按发射朝向迈出的第一步直接计入指令，基础激光最短仅需八条边。' },
+            { title: '三组对称空行与偶数回环', tag: '排线', desc: '直行接直行、直行接左60、直行接右60为空行指令。偶数步回环在最后一步直行以60度顺角汇入主线时恰好拼成空行，零误差对齐主线步序；奇数步回环则会触发错位解码变出第二套法术。' },
+            { title: '一次性拨道与对称分叉', tag: '分支', desc: '左拨与右拨各自装填一张一次性转向票，下次遇任意含对应侧枝的多岔口立即拐入并自动清票，无票时默认直行；无直行边的对称Y字口则按栈顶正负自动分流。' },
+            { title: '精确核编号与落点残影', tag: '编排', desc: '勘测传入3可读取当前魔力核的递增编号并存入记忆，之后随时用选焦传入该编号精准回切操控。子核释放后焦点自动退回母核，核体消散后保留残影坐标供触发。' }
         ]
     },
     'zh-TW': {
-        tab: '轉角法則',
-        intro: '星咒由火種的動態行進軌跡直接驅動，不再辨識封閉圖形，同一段線從不同方向穿行會施放不同魔法。',
+        tab: '兩步法則',
+        intro: '星咒採用定長兩步指令流架構，不分導線模式與讀詞模式，取消一切頭尾空邊，每邁滿兩步立刻解碼執行一條指令。',
         items: [
-            { title: '最小偏角選路', tag: '尋路', desc: '火種抵達節點後絕不回頭，永遠優先直行 0 度，其次選 60 度彎，最後選 120 度急折。導線交叉口直行穿行互不串線，側枝以 60 度斜插主線可天然構成單向匯入環路。' },
-            { title: '直行斷詞與純彎道', tag: '詞法', desc: '火種每拐一次彎就記入轉角快取，一旦踏上直行邊、遇見對稱分叉或走到盡頭，立刻把連續轉角翻譯成對應指令執行。僅拐單個 60 度彎就直行視作普通導線。' },
-            { title: '對稱分叉即條件門', tag: '分支', desc: '路口沒有直行邊且左右偏角完全相等時，構成天然的條件分叉口。火種自動彈出堆疊頂部數值，大於 0 拐向左實線分支，小於等於 0 拐向右虛線分支。' },
-            { title: '焦點暫存器與魔力', tag: '物理', desc: '火種隨身攜帶焦點指標，預設指向法師自身。所有物理算子與感知均作用於目前焦點。' }
+            { title: '定長兩步全覆蓋指令流', tag: '架構', desc: '每步五種偏轉兩兩組合形成完整二十五條操作碼，起點邁出的第一步直接計入指令，基礎雷射最短僅需八條邊。' },
+            { title: '三組對稱空行與偶數回環', tag: '排線', desc: '直行接直行、直行接左60、直行接右60為空行指令，順角匯入主線零誤差對齊步序，奇數回環可觸發錯位解碼。' },
+            { title: '一次性撥道與對稱分叉', tag: '分支', desc: '左撥與右撥裝填一次性轉向票，下次遇對應側枝多岔口優先拐入並自動清票，對稱Y字口則按堆疊頂部正負分流。' },
+            { title: '精確核編號與落點殘影', tag: '編排', desc: '勘測傳入3讀取目前核編號存入記憶，選焦傳入該編號即可精準切回。核體消散後保留殘影供落點爆發。' }
         ]
     },
     en: {
-        tab: 'Turn Rules',
-        intro: 'StarHex executes the spark trajectory directly with no closed shapes; traversing the same path in reverse casts a mirror spell.',
+        tab: 'RISC Rules',
+        intro: 'StarHex runs a pure fixed 2-step instruction stream with no separate wire mode and no head or tail filler wires.',
         items: [
-            { title: 'Minimal Turn Routing', tag: 'Flow', desc: 'Sparks never backtrack, always preferring 0 degree straight, then 60 degree bends, then 120 degree sharp turns. Straight crossings never collide, and 60 degree merges form natural one-way loops.' },
-            { title: 'Straight Commits Motifs', tag: 'Lexicon', desc: 'Consecutive turns buffer until a straight edge, symmetric fork, or dead end commits them into a command. A single 60 degree bend followed by straight acts purely as routing wire.' },
-            { title: 'Symmetric Fork Branching', tag: 'Branch', desc: 'A junction with no straight exit and equal left-right turn angles pops the stack: positive takes the left solid branch, otherwise the right dashed branch.' },
-            { title: 'Focus and Mana Pacing', tag: 'Physics', desc: 'The spark tracks a focus target defaulting to the wizard. All physics operators and sensors act on the current focus with automatic mana pacing.' }
+            { title: 'Fixed 2-Step Opcode Stream', tag: 'ISA', desc: 'Every pair of relative turns immediately decodes into one of 25 opcodes, starting on the very first step leaving Start. A full thermal laser takes only 8 edges.' },
+            { title: 'Silent Routing NOPs & Parity Loops', tag: 'Loop', desc: 'F-F, F-L, and F-R act as silent NOPs. Even-parity loops merge smoothly at 60 degrees into F-L or F-R NOPs; odd-parity loops trigger CPU-style phase-shifted decoding.' },
+            { title: 'Steering Tickets & Symmetric Forks', tag: 'Branch', desc: 'Steer Left and Steer Right arm one-shot tickets overriding the next junction with a matching side exit, while symmetric Y-forks pop the stack top.' },
+            { title: 'Exact Core IDs & Residue', tag: 'Orchestrate', desc: 'Scan with 3 reads the exact core ID handle for Memory and Focus; destroyed cores leave 1.8s impact residue and fall back to their parent focus.' }
         ]
     },
     ja: {
-        tab: '転角法則',
-        intro: '星呪は閉じた図形ではなく火種の動的な進行軌跡そのものを魔法へ翻訳します。',
+        tab: '二歩法則',
+        intro: '星呪は固定二歩命令流で動作し、導線モードや余分な頭尾辺を完全に廃しています。',
         items: [
-            { title: '最小偏角優先', tag: '進路', desc: '直進が常に最優先で交差しても混線しません。60 度合流で一方通行ループが自然に作れます。' },
-            { title: '直進区切りと対称分岐', tag: '構文', desc: '連続した転角は直進で確定実行されます。直進がなく左右対称に分かれる分岐はスタック値で左右を選びます。' }
+            { title: '固定二歩命令セット', tag: '命令', desc: '二歩進むたびに二十五種の命令へ即座に復号されます。直進始まりの三組は空行として配線に使えます。' },
+            { title: '撥道と対称分岐', tag: '分岐', desc: '左撥と右撥は次の一回だけ対応側の分岐へ進路を切り替え、対称分岐はスタック値で左右を選びます。' }
         ]
     },
     ko: {
-        tab: '회전각 법칙',
-        intro: '별주는 닫힌 도형 대신 불씨의 동적 이동 궤적 자체를 마법으로 해석합니다.',
+        tab: '2보 법칙',
+        intro: '별주는 도선 모드와 머리·꼬리 선을 없앤 고정 2보 RISC 명령 스트림으로 동작합니다.',
         items: [
-            { title: '최소 편각 우선', tag: '경로', desc: '직진이 항상 최우선이라 교차로가 섞이지 않으며 60도 합류로 자연스러운 단방향 순환이 됩니다.' },
-            { title: '직진 확정과 대칭 분기', tag: '문법', desc: '연속 회전은 직선 변을 만나면 명령으로 확정됩니다. 좌우 대칭 갈림길은 스택 값에 따라 좌우를 선택합니다.' }
+            { title: '고정 2보 명령어 집합', tag: '명령', desc: '두 칸 이동할 때마다 즉시 명령을 실행하며 직진으로 시작하는 세 조합은 무동작 배선으로 쓰입니다.' },
+            { title: '조향표와 대칭 분기', tag: '분기', desc: '좌조향과 우조향은 다음 갈림길에서 한 번 방향을 바꾸고, 대칭 분기는 스택 값으로 분기합니다.' }
         ]
     },
     es: {
-        tab: 'Reglas de Giro',
-        intro: 'StarHex interpreta directamente la trayectoria dinámica de la chispa sin figuras cerradas.',
+        tab: 'Reglas RISC',
+        intro: 'StarHex ejecuta un flujo fijo de 2 pasos por instrucción sin modo cable ni bordes de relleno.',
         items: [
-            { title: 'Ángulo Mínimo', tag: 'Ruta', desc: 'La chispa prioriza siempre seguir recto, luego giros de 60 grados y finalmente 120 grados.' },
-            { title: 'Bifurcación Simétrica', tag: 'Rama', desc: 'Un cruce sin salida recta y con ángulos iguales a izquierda y derecha consulta la pila para elegir rama.' }
+            { title: 'Flujo Fijo de 2 Pasos', tag: 'ISA', desc: 'Cada par de giros ejecuta una de las 25 operaciones; los pares que empiezan recto actúan como NOP.' },
+            { title: 'Desvío y Bifurcación', tag: 'Rama', desc: 'Desvío Izq y Der cambian la ruta en el próximo cruce con salida lateral, y las bifurcaciones simétricas consultan la pila.' }
         ]
     }
 }
 const COUPLING_TEXT: Record<Lang, { tab: string; intro: string; items: ManualItem[] }> = {
     'zh-CN': {
-        tab: '物理耦合',
-        intro: '动量、热能、电荷、密实四个连续维度互相耦合，过阈值即可自然涌现特殊魔法反应。',
+        tab: '六维耦合',
+        intro: '动量、热能、电荷、密实、生灭、时流六个连续维度相互耦合，无需专属技能即可涌现魔能全系魔法。',
         items: [
-            { title: '温差爆发', tag: '热能 × 动量', desc: '高温目标与极寒目标接触时发生剧烈热中和，温差能量瞬间转化为冲击波与击退推力。' },
-            { title: '相变汽爆', tag: '液态 × 高热', desc: '处于中密实液态的魔力核瞬间受热越过沸点时，会骤然汽化膨胀并炸出高温蒸汽气浪。' },
-            { title: '自由度导通', tag: '流动或高温 × 电荷', desc: '导电能力取决于介质流动性与高温电离度。液态水核、炽热火焰与熔岩都会大幅拓宽闪电击穿距离，而冻结成固态冰后则会变成绝缘体。' },
-            { title: '低温脆裂', tag: '极寒 × 高动量', desc: '被极寒冻结的敌人进入脆性状态，承受高密实重物撞击或强推力撞墙时会触发碎裂斩杀并放大伤害。' },
-            { title: '动量平流', tag: '推力 × 轻质场', desc: '低密实度的高温火核或带电雷核会被周围的强推力与冲击波顺势卷动，形成移动火风暴与游走雷云。' }
+            { title: '射线坍缩 · 全属性激光', tag: '零密实 × 高推力', desc: '低密实度纯能量魔力核连续承受推力跨过临界速度时，瞬间坍缩为直线贯穿激光束，叠加火寒雷生命或负生灭可打出热熔激光、极寒射线、治疗光束与秘法死光。' },
+            { title: '自由度导通 · 多段连锁闪电', tag: '液态或高热 × 电荷', desc: '液态水核与炽热火焰大幅提升电导率，单次放电可沿高导电目标连续弹跳最多四名敌人；直接锁定敌人施加电荷则会劈下高伤天雷。' },
+            { title: '负释放塌缩 · 引力黑洞井', tag: '负数 × 释放', desc: '向释放指令传入负数时不再向外爆炸，而是在焦点位置塌缩出持续黑洞旋涡，强力拉扯周围敌人与魔力核并持续撕裂。' },
+            { title: '元素活化 · 战斗傀儡与魅惑', tag: '高密实 × 正生灭', desc: '高密实巨石核被正生灭活化后会化作自主追敌作战的元素傀儡并继承热寒雷属性；正生灭作用于法师可回血净化，作用于敌人可短暂魅惑倒戈，正负生灭相撞则触发剧烈湮灭。' },
+            { title: '时空相位 · 极速缓速与隐身', tag: '时流 · 负密实', desc: '正时流同时提高法师移速与火种运转节奏，负时流在原地展开时间扭曲缓速力场迟缓敌人与敌弹；负密实让法师相位隐身脱离仇恨，让魔力核化作穿墙幽灵弹。' },
+            { title: '温差、汽爆、脆裂与静止展域', tag: '经典力学', desc: '冷热相撞触发温差爆发，液态骤热触发相变汽爆，极寒冻结配高动量巨石触发低温脆裂；不给魔力核推力让其悬停即可自动铺开持续的元素地面法阵。' }
         ]
     },
     'zh-TW': {
-        tab: '物理耦合',
-        intro: '動量、熱能、電荷、密實四個連續維度互相耦合，過閾值即可自然湧現特殊魔法反應。',
+        tab: '六維耦合',
+        intro: '動量、熱能、電荷、密實、生滅、時流六個連續維度相互耦合，自然湧現魔能全系魔法。',
         items: [
-            { title: '溫差爆發', tag: '熱能 × 動量', desc: '高溫目標與極寒目標接觸時發生劇烈熱中和，溫差能量瞬間轉化為衝擊波與擊退推力。' },
-            { title: '相變汽爆', tag: '液態 × 高熱', desc: '處於中密實液態的魔力核瞬間受熱越過沸點時，會驟然汽化膨脹並炸出高溫蒸汽氣浪。' },
-            { title: '自由度導通', tag: '流動或高溫 × 電荷', desc: '導電能力取決於介質流動性與高溫電離度。液態水核與熾熱火焰都會大幅拓寬閃點擊穿距離，凍結成固態冰後則變為絕緣體。' },
-            { title: '低溫脆裂', tag: '極寒 × 高動量', desc: '被極寒凍結的敵人進入脆性狀態，承受高密實重物撞擊或強推力撞牆時會觸發碎裂斬殺。' },
-            { title: '動量平流', tag: '推力 × 輕質場', desc: '低密實度的高溫火核或帶電雷核會被周圍強推力與衝擊波順勢捲動。' }
+            { title: '射線坍縮 · 全屬性雷射', tag: '零密實 × 高推力', desc: '低密實魔力核連吃推力越過臨界速度即坍縮為貫穿雷射，可混搭火寒雷生命與秘法。' },
+            { title: '多段連鎖閃電與黑洞井', tag: '電荷 · 負釋放', desc: '高導電介質下自動四段跳電；對釋放傳入負數則塌縮出向內拉扯的引力黑洞。' },
+            { title: '活化傀儡、時流與相位隱身', tag: '生滅 · 時流 · 負密實', desc: '高密核加正生滅化作自主元素傀儡，正時流加速、負時流展開緩速場，負密實進入相位隱身。' }
         ]
     },
     en: {
-        tab: 'Coupling',
-        intro: 'Momentum, heat, charge, and density interact nonlinearly to produce emergent magical reactions.',
+        tab: '6D Physics',
+        intro: 'Force, Heat, Charge, Density, Vital, and Time interact continuously to reproduce the entire Magicka spell repertoire.',
         items: [
-            { title: 'Thermal Shock', tag: 'Heat x Force', desc: 'When extreme heat collides with deep cold, thermal neutralization converts into a violent shockwave.' },
-            { title: 'Flash Steam', tag: 'Liquid x Heat', desc: 'Flash-heating a mid-density liquid core past boiling causes rapid expansion into a scalding steam blast.' },
-            { title: 'Free Conductivity', tag: 'Fluid or Plasma x Charge', desc: 'Conductivity rises in liquid density and ionized hot flames, stretching lightning arcs far farther, while frozen solids insulate.' },
-            { title: 'Cryo Shatter', tag: 'Cold x Momentum', desc: 'Frozen targets turn brittle and shatter for massive bonus damage when struck by high-density cores or strong force.' },
-            { title: 'Momentum Advection', tag: 'Force x Light Field', desc: 'Low-density hot or charged cores get swept along by blast waves and push fields.' }
+            { title: 'Beam Collapse', tag: 'Zero Density x High Force', desc: 'Low-density cores pushed past threshold collapse into piercing beams carrying heat, cold, lightning, life healing, or arcane death.' },
+            { title: 'Multi-Hop Chain Arcs', tag: 'Conductivity x Charge', desc: 'Liquid and hot plasma double conductivity for up to 4-hop chain lightning; targeting enemies directly calls thunderbolts.' },
+            { title: 'Gravity Black Hole', tag: 'Negative x Release', desc: 'Passing a negative value into Release collapses a gravity vortex pulling enemies and cores inward.' },
+            { title: 'Golem Animation & Charm', tag: 'High Density x Positive Vital', desc: 'Animating dense cores creates autonomous elemental golems; positive Vital heals the wizard or charms enemies; opposite Vital explodes.' },
+            { title: 'Time Dilation & Phase Stealth', tag: 'Time · Negative Density', desc: 'Positive Time hastens movement and sparks, negative Time slows foes and projectiles, negative Density grants stealth or ghost piercing.' },
+            { title: 'Thermal Shock, Boil & Fields', tag: 'Classic Coupling', desc: 'Cold-hot collision blasts, flash steam boils, brittle cryo shatters, and stationary cores automatically bloom into persistent ground zones.' }
         ]
     },
     ja: {
-        tab: '物理結合',
-        intro: '運動量、熱、電荷、密度の結合から特殊反応が生まれます。',
+        tab: '六維結合',
+        intro: '六つの連続次元が結合し、レーザー、連鎖雷、黒洞、傀儡、時間操作、隠身が自然発生します。',
         items: [
-            { title: '温度差爆発', tag: '熱 x 運動量', desc: '高温と極寒がぶつかると衝撃波へ変換されます。' },
-            { title: '自由度導通', tag: '液体・高温 x 電荷', desc: '液体や高温プラズマは放電距離を大きく伸ばし、凍結すると絶縁します。' },
-            { title: '低温破砕', tag: '極寒 x 衝撃', desc: '凍結した敵に高密度の衝突を与えると破砕して大ダメージを与えます。' }
+            { title: '光線収縮と連鎖雷', tag: '物理結合', desc: '低密度核への連続推力で貫通レーザーが発生し、高導電で四段連鎖雷が走ります。' },
+            { title: '黒洞、傀儡、時流と隠身', tag: '生滅・時流', desc: '負の解放で黒洞、高密度と正生滅で自律傀儡、時流で加速と減速場、負密度で隠身が発動します。' }
         ]
     },
     ko: {
-        tab: '물리 결합',
-        intro: '운동량, 열, 전하, 밀도의 상호작용으로 특수 반응이 발생합니다.',
+        tab: '6차원 결합',
+        intro: '여섯 가지 물리 차원이 결합해 레이저, 연쇄 번개, 블랙홀, 골렘, 시간 제어, 은신이 자연 발생합니다.',
         items: [
-            { title: '온도차 폭발', tag: '열 x 힘', desc: '고온과 극한이 만나면 충격파로 전환됩니다.' },
-            { title: '자유도 도통', tag: '액체·고온 x 전하', desc: '액체 밀도와 고온 플라즈마는 번개 사거리를 넓히며 얼면 절연됩니다.' },
-            { title: '저온 파쇄', tag: '극한 x 충격', desc: '얼어붙은 적에게 고밀도 충격을 주면 파쇄되어 큰 피해를 입힙니다.' }
+            { title: '레이저 붕괴와 연쇄 번개', tag: '결합 반응', desc: '저밀도 핵을 연속 가속하면 관통 레이저가 되며 액체·고온 매질에서 4단 연쇄 번개가 튑니다.' },
+            { title: '블랙홀·골렘·시류·은신', tag: '생멸·시류', desc: '음수 해방으로 블랙홀, 고밀도+양수 생멸로 전투 골렘, 시류로 가속·감속장, 음수 밀도로 은신이 발동합니다.' }
         ]
     },
     es: {
-        tab: 'Acoplamiento',
-        intro: 'Momento, calor, carga y densidad se acoplan para generar reacciones emergentes.',
+        tab: 'Física 6D',
+        intro: 'Seis dimensiones continuas generan rayos, cadenas eléctricas, agujeros negros, gólems, control temporal e invisibilidad.',
         items: [
-            { title: 'Choque Térmico', tag: 'Calor x Fuerza', desc: 'El encuentro entre calor extremo y frío profundo estalla en una onda expansiva.' },
-            { title: 'Conductividad Libre', tag: 'Líquido o Llama x Carga', desc: 'Los núcleos líquidos y las llamas ionizadas amplían el alcance del rayo; el hielo sólido aísla.' },
-            { title: 'Fractura Criogénica', tag: 'Frío x Impacto', desc: 'Los enemigos congelados se fracturan con gran daño extra al recibir golpes densos.' }
+            { title: 'Colapso Láser y Cadena', tag: 'Acoplamiento', desc: 'Núcleos ligeros acelerados colapsan en rayos perforantes; la alta conductividad encadena hasta 4 saltos eléctricos.' },
+            { title: 'Vórtice, Gólems y Tiempo', tag: 'Vital · Tiempo', desc: 'Liberación negativa abre un agujero negro; Vital positivo anima gólems o sana; Tiempo acelera o ralentiza.' }
         ]
     }
 }
 const RECIPES_TEXT: Record<Lang, { tab: string; intro: string; items: ManualItem[] }> = {
     'zh-CN': {
-        tab: '实战配方',
-        intro: '点击下方任意配方的载入按钮，即可装入当前槽位试运行与改造。',
+        tab: '魔能配方',
+        intro: '点击下方任意配方即可装入当前槽位并立刻试运行，覆盖激光、黑洞、傀儡、二段拨道、时间场与多核编号联控。',
         items: [
-            { title: '寻敌爆裂火球', tag: '顺角循环 · 温差爆发', desc: '凝核升温后自动锁敌发射，飞行三格直边后释放引爆，尾部以 60 度顺角汇入主线连发。', recipeId: 'seeker' },
-            { title: '触碰引爆弹', tag: '对称分叉 · 巡检触发', desc: '发射火核后用双对称 Y 字分叉轮询接触度与存续度，撞怪瞬间走左枝引爆，空放超时自动结束。', recipeId: 'contact_blast' },
-            { title: '液态感电雷核', tag: '液态 · 自由度导通', desc: '先用密实进入液态，再接锯齿电荷大幅拓宽击穿距离，自动锁敌发射并顺角回环。', recipeId: 'liquid_arc' },
-            { title: '极寒脆裂重锤', tag: '负数 · 低温脆裂', desc: '左120压入 1 接相减得到负值给核制冷，连叠两次密实化为重锤，一击冻碎敌人。', recipeId: 'cryo_ram' },
-            { title: '固形护盾闪现', tag: '自身焦点 · 攻防一体', desc: '归位锁定法师自己，先施加密实凝聚一层护盾，再用推力瞬间冲刺脱离怪群。', recipeId: 'solid_dash' },
-            { title: '念力抛摔', tag: '敌方焦点 · 隔空施力', desc: '选焦直接锁向最近敌人，直接给敌人施加推力将其猛推撞柱，最后归位。', recipeId: 'telekinesis' }
+            { title: '炽焰贯通死光', tag: '激光 · 顺角回环', desc: '凝核加温后锁敌连续施加两次推力，越过临界速度坍缩为贯穿全场的灼热激光并无缝连发。', recipeId: 'thermal_beam' },
+            { title: '冰碎二段拨道', tag: '左拨改向 · 双段连招', desc: '第一圈直行打出极寒冻结弹并装填左拨，第二圈自动拐入左枝发射重岩巨石触发低温脆裂，循环交替。', recipeId: 'steer_combo' },
+            { title: '感电雷暴黑洞', tag: '连锁闪电 · 引力井', desc: '液态核注入电荷打出四段跳电，抛向怪群后压入负1执行释放，原地塌缩出吸怪撕裂黑洞。', recipeId: 'arc_vortex' },
+            { title: '活化寒冰傀儡', tag: '召唤随从 · 高密冰核', desc: '凝聚极寒双密实重核，注入正生灭活化成自主追敌战斗并不断冻结敌人的寒冰傀儡。', recipeId: 'frost_golem' },
+            { title: '极速愈合闪盾', tag: '治疗 · 极速 · 护盾闪现', desc: '回焦法师自身，一键完成生灭回血净化、正时流极速加速、密实护盾与推力空间闪现。', recipeId: 'haste_heal' },
+            { title: '秘法死光', tag: '负生灭 · 穿透死光', desc: '凝核后压入负1注入秘法毁灭能量，连吃两次推力坍缩为高爆紫色穿透死光。', recipeId: 'death_beam' },
+            { title: '时间扭曲场', tag: '负时流 · 缓速领域', desc: '向敌人方向抛出负时流魔力核，减速静止后自动铺开金色时间扭曲场迟缓敌人与敌弹。', recipeId: 'time_field' },
+            { title: '相位潜行', tag: '负密实 · 隐身极速', desc: '对法师自身施加负密实进入相位隐身脱离敌方仇恨，同时叠加正时流高速机动。', recipeId: 'phase_stealth' },
+            { title: '双核编号联控', tag: '核句柄 · 记忆回切', desc: '凝结1号核后用勘测读出精确编号存入记忆，凝结并打出2号火核，再从记忆读回编号精准切回1号核发射闪电。', recipeId: 'dual_core' }
         ]
     },
     'zh-TW': {
-        tab: '實戰配方',
-        intro: '點擊下方任意配方的載入按鈕，即可裝入目前槽位試運行與改造。',
+        tab: '魔能配方',
+        intro: '點擊下方任意配方即可裝入目前槽位並立刻試運行。',
         items: [
-            { title: '尋敵爆裂火球', tag: '順角循環 · 溫差爆發', desc: '凝核升溫後自動鎖敵發射，飛行三格直邊後釋放引爆，尾部以 60 度順角匯入主線連發。', recipeId: 'seeker' },
-            { title: '觸碰引爆彈', tag: '對稱分叉 · 巡檢觸發', desc: '發射火核後用雙對稱 Y 字分叉輪詢接觸度與存續度，撞怪瞬間走左枝引爆。', recipeId: 'contact_blast' },
-            { title: '液態感電雷核', tag: '液態 · 自由度導通', desc: '先用密實進入液態，再接鋸齒電荷大幅拓寬擊穿距離，自動鎖敵發射並順角回環。', recipeId: 'liquid_arc' },
-            { title: '極寒脆裂重錘', tag: '負數 · 低溫脆裂', desc: '左120壓入 1 接相減得到負值給核製冷，連疊兩次密實化為重錘。', recipeId: 'cryo_ram' },
-            { title: '固形護盾閃現', tag: '自身焦點 · 攻防一體', desc: '歸位鎖定法師自己，先施加密實凝聚護盾，再用推力瞬間衝刺脫離怪群。', recipeId: 'solid_dash' },
-            { title: '念力拋摔', tag: '敵方焦點 · 隔空施力', desc: '選焦直接鎖向最近敵人，直接施加推力將其猛推撞柱，最後歸位。', recipeId: 'telekinesis' }
+            { title: '熾焰貫通死光', tag: '雷射 · 順角回環', desc: '凝核升溫後連吃兩次推力坍縮為貫穿雷射並無縫連發。', recipeId: 'thermal_beam' },
+            { title: '冰碎二段撥道', tag: '左撥改向 · 雙段連招', desc: '第一圈直行極寒凍結並裝填左撥，第二圈自動拐向左枝發射重岩觸發碎裂。', recipeId: 'steer_combo' },
+            { title: '感電雷暴黑洞', tag: '連鎖閃電 · 引力井', desc: '液態核充能多段跳電後以負釋放塌縮出引力黑洞井。', recipeId: 'arc_vortex' },
+            { title: '活化寒冰傀儡', tag: '召喚隨從', desc: '高密實寒冰核注入正生滅活化為自主作戰傀儡。', recipeId: 'frost_golem' },
+            { title: '極速癒合閃盾', tag: '治療 · 加速 · 閃現', desc: '對法師自身一次施放回血、極速、護盾與瞬移。', recipeId: 'haste_heal' },
+            { title: '秘法死光', tag: '負生滅 · 穿透', desc: '負生滅能量核連續推力坍縮為紫色秘法死光。', recipeId: 'death_beam' },
+            { title: '時間扭曲場', tag: '負時流 · 緩速', desc: '拋出負時流核展開遲緩敵人與敵彈的時間領域。', recipeId: 'time_field' },
+            { title: '相位潛行', tag: '負密實 · 隱身', desc: '負密實隱身脫離仇恨並疊加正時流提速。', recipeId: 'phase_stealth' },
+            { title: '雙核編號聯控', tag: '核句柄 · 記憶回切', desc: '透過勘測讀出1號核編號存入記憶，打完2號核再精準切回操控1號核。', recipeId: 'dual_core' }
         ]
     },
     en: {
         tab: 'Recipes',
-        intro: 'Click load on any recipe below to inspect and run it directly in your current slot.',
+        intro: 'Load any Magicka-inspired 2-step RISC spell directly into your active slot.',
         items: [
-            { title: 'Seeker Fire Core', tag: 'Merge Loop · Thermal', desc: 'Conjures a hot core, aims at the nearest enemy, launches it, detonates after 3 straight steps, and merges back at 60 degrees.', recipeId: 'seeker' },
-            { title: 'Contact Detonator', tag: 'Y-Fork · Polling', desc: 'Launches a fire core and uses two symmetric Y-forks over Contact and Vitality to detonate strictly on impact.', recipeId: 'contact_blast' },
-            { title: 'Liquid Arc Core', tag: 'Liquid · Conductivity', desc: 'Applies liquid Density plus zigzag Charge to stretch lightning range and loops seamlessly.', recipeId: 'liquid_arc' },
-            { title: 'Cryo Shatter Ram', tag: 'Negative · Shatter', desc: 'Uses Push 1 and Subtract for negative Heat, stacks Density twice into a heavy ice boulder, and launches.', recipeId: 'cryo_ram' },
-            { title: 'Solid Dash Guard', tag: 'Self Focus · Defense', desc: 'Focuses the wizard, applies Density for a shield, then applies Force to dash away.', recipeId: 'solid_dash' },
-            { title: 'Telekinetic Throw', tag: 'Enemy Focus · Force', desc: 'Switches focus onto the nearest enemy and shoves them directly with Force before returning.', recipeId: 'telekinesis' }
+            { title: 'Thermal Beam Loop', tag: 'Laser · Parity Loop', desc: 'Heats a core and applies two Force pulses to collapse an instant piercing thermal beam on loop.', recipeId: 'thermal_beam' },
+            { title: 'Freeze-Shatter Steer', tag: 'Steer Left · 2-Phase', desc: 'Lap 1 fires a cryo shot and arms Steer Left; Lap 2 reroutes into an earth boulder to shatter frozen foes.', recipeId: 'steer_combo' },
+            { title: 'Arc Vortex', tag: 'Chain · Black Hole', desc: 'Launches a liquid charged core for multi-hop arcs then collapses it with negative Release into a gravity well.', recipeId: 'arc_vortex' },
+            { title: 'Frost Golem', tag: 'Summon · Solid Vital', desc: 'Animates a dense frozen core with positive Vital into an autonomous frost golem.', recipeId: 'frost_golem' },
+            { title: 'Haste Heal Dash', tag: 'Heal · Haste · Shield', desc: 'Heals, hastens, shields, and teleports the wizard in 10 compact edges.', recipeId: 'haste_heal' },
+            { title: 'Arcane Death Beam', tag: 'Negative Vital · Laser', desc: 'Collapses a negative Vital core into a high-damage piercing arcane death laser.', recipeId: 'death_beam' },
+            { title: 'Time Dilation Field', tag: 'Negative Time · Zone', desc: 'Throws a negative Time core that blooms into a slow-motion field for foes and bolts.', recipeId: 'time_field' },
+            { title: 'Phase Stealth', tag: 'Negative Density', desc: 'Phases the wizard invisible with Haste to drop all enemy aggro.', recipeId: 'phase_stealth' },
+            { title: 'Dual Core Handles', tag: 'Core ID · Memory', desc: 'Saves Core 1 ID via Scan and Memory, launches Core 2, then focuses back onto Core 1.', recipeId: 'dual_core' }
         ]
     },
     ja: {
-        tab: '実戦レシピ',
+        tab: '魔能レシピ',
         intro: '下のレシピを現在のスロットへ読み込んで試運転できます。',
         items: [
-            { title: '追尾爆裂火球', tag: '順角循環', desc: '核を生成して加熱し、敵方向へ飛ばしてから解放で起爆し 60 度合流で循環します。', recipeId: 'seeker' },
-            { title: '接触起爆弾', tag: '対称分岐', desc: '接触度と存続度を対称分岐で監視し、命中した瞬間に解放で爆破します。', recipeId: 'contact_blast' },
-            { title: '液態感電核', tag: '導通', desc: '密度で液体化してジグザグ電荷を注ぎ、広範囲へ連続放電します。', recipeId: 'liquid_arc' },
-            { title: '極寒破砕鎚', tag: '破砕', desc: '負の熱で冷却し高密度の氷塊として撃ち出します。', recipeId: 'cryo_ram' },
-            { title: '護盾瞬歩', tag: '自己焦点', desc: '術者自身に密度で盾を張り、推力で一気に離脱します。', recipeId: 'solid_dash' },
-            { title: '念力投擲', tag: '敵焦点', desc: '最も近い敵に焦点を合わせて直接推力で吹き飛ばします。', recipeId: 'telekinesis' }
+            { title: '熱熔貫通レーザー', tag: '光線', desc: '加熱核を連続加速して貫通レーザーへ収縮し循環連射します。', recipeId: 'thermal_beam' },
+            { title: '氷砕二段撥道', tag: '左撥連撃', desc: '一周目で凍結し左撥を装填、二周目で自動的に岩塊へ切り替えて破砕します。', recipeId: 'steer_combo' },
+            { title: '雷暴黒洞', tag: '連鎖・黒洞', desc: '液態帯電核で連鎖放電しつつ負の解放で黒洞を展開します。', recipeId: 'arc_vortex' },
+            { title: '寒氷傀儡', tag: '召喚', desc: '高密度氷核を正生滅で自律戦闘傀儡へ活性化します。', recipeId: 'frost_golem' },
+            { title: '極速治癒閃盾', tag: '支援', desc: '回復、時流加速、護盾、瞬歩をまとめて発動します。', recipeId: 'haste_heal' }
         ]
     },
     ko: {
-        tab: '실전 레시피',
+        tab: '마능 레시피',
         intro: '아래 레시피를 현재 슬롯에 바로 불러와 시험할 수 있습니다.',
         items: [
-            { title: '추적 폭발 화구', tag: '순각 순환', desc: '핵을 가열해 적 방향으로 발사한 뒤 해방으로 폭파하고 60도 합류로 반복합니다.', recipeId: 'seeker' },
-            { title: '접촉 기폭탄', tag: '대칭 분기', desc: '접촉도와 존속도를 대칭 갈림길로 감시하여 적중 순간 폭파합니다.', recipeId: 'contact_blast' },
-            { title: '액체 감전 핵', tag: '도통', desc: '밀도로 액체화한 뒤 지그재그 전하를 주입해 장거리 방전합니다.', recipeId: 'liquid_arc' },
-            { title: '극한 파쇄 망치', tag: '파쇄', desc: '음수 열과 고밀도를 결합해 얼리고 산산조각 냅니다.', recipeId: 'cryo_ram' },
-            { title: '보호막 도약', tag: '자신 초점', desc: '마법사 자신에게 보호막을 두르고 추력으로 순식간에 이탈합니다.', recipeId: 'solid_dash' },
-            { title: '염력 투척', tag: '적 초점', desc: '가장 가까운 적에게 초점을 옮겨 직접 밀어 날립니다.', recipeId: 'telekinesis' }
+            { title: '열융 관통 레이저', tag: '광선', desc: '가열 핵을 연속 가속해 관통 레이저로 붕괴시키고 순환 발사합니다.', recipeId: 'thermal_beam' },
+            { title: '빙쇄 2단 조향', tag: '좌조향 콤보', desc: '1회차 빙결 후 좌조향을 장전해 2회차에 자동으로 바위탄을 날려 파쇄합니다.', recipeId: 'steer_combo' },
+            { title: '뇌폭 블랙홀', tag: '연쇄·블랙홀', desc: '액체 감전 핵으로 연쇄 방전한 뒤 음수 해방으로 블랙홀을 엽니다.', recipeId: 'arc_vortex' },
+            { title: '한빙 골렘', tag: '소환', desc: '고밀도 얼음 핵에 양수 생멸을 주입해 자율 전투 골렘을 소환합니다.', recipeId: 'frost_golem' },
+            { title: '극속 치유 도약', tag: '보조', desc: '치유, 가속, 보호막, 순간이동을 한 번에 시전합니다.', recipeId: 'haste_heal' }
         ]
     },
     es: {
         tab: 'Recetas',
-        intro: 'Carga cualquiera de estas recetas directamente en tu ranura activa.',
+        intro: 'Carga cualquiera de estas recetas de 2 pasos en tu ranura activa.',
         items: [
-            { title: 'Núcleo Ígneo', tag: 'Bucle 60°', desc: 'Crea y calienta un núcleo, apunta al enemigo más cercano y detona tras volar.', recipeId: 'seeker' },
-            { title: 'Detonador al Contacto', tag: 'Bifurcación', desc: 'Vigila Contacto y Vitalidad en bifurcaciones simétricas para detonar al impactar.', recipeId: 'contact_blast' },
-            { title: 'Núcleo Eléctrico Líquido', tag: 'Conductividad', desc: 'Usa Densidad líquida más Carga en zigzag para ampliar el alcance de los rayos.', recipeId: 'liquid_arc' },
-            { title: 'Ariete Criogénico', tag: 'Fractura', desc: 'Combina calor negativo con doble densidad para congelar y fracturar enemigos.', recipeId: 'cryo_ram' },
-            { title: 'Escudo y Salto', tag: 'Foco Propio', desc: 'Aplica Densidad como escudo sobre el mago y Fuerza para esquivar.', recipeId: 'solid_dash' },
-            { title: 'Empuje Telequinético', tag: 'Foco Enemigo', desc: 'Enfoca al enemigo más cercano y lo lanza con Fuerza pura.', recipeId: 'telekinesis' }
+            { title: 'Láser Térmico', tag: 'Rayo · Bucle', desc: 'Calienta un núcleo y aplica doble Fuerza para colapsar un láser perforante continuo.', recipeId: 'thermal_beam' },
+            { title: 'Combo Desvío Hielo', tag: 'Desvío · 2 Fases', desc: 'La vuelta 1 congela y arma Desvío Izq; la vuelta 2 lanza una roca para fracturar.', recipeId: 'steer_combo' },
+            { title: 'Vórtice Eléctrico', tag: 'Cadena · Vórtice', desc: 'Combina descarga líquida con Liberación negativa para abrir un agujero negro.', recipeId: 'arc_vortex' },
+            { title: 'Gólem de Escarcha', tag: 'Invocación', desc: 'Anima un núcleo denso congelado con Vital positivo en un gólem autónomo.', recipeId: 'frost_golem' },
+            { title: 'Prisa, Cura y Escudo', tag: 'Soporte', desc: 'Sana, acelera, protege y teletransporta al mago en 10 pasos.', recipeId: 'haste_heal' }
         ]
     }
 }

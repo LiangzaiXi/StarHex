@@ -4,32 +4,33 @@ export type AppMode = 'prep' | 'combat'
 export type HexPoint = [number, number]
 export type HexEdge = [HexPoint, HexPoint]
 export type GlyphCategory = 'entity' | 'physics' | 'sensor' | 'logic'
-export type FusionType = 'fire' | 'ice' | 'lightning' | 'water' | 'wind' | 'earth' | 'arcane' | 'steam' | 'electro' | 'frostbite' | 'lava' | 'shatter' | 'storm'
+export type FusionType = 'fire' | 'ice' | 'lightning' | 'water' | 'wind' | 'earth' | 'arcane' | 'steam' | 'electro' | 'frostbite' | 'lava' | 'shatter' | 'storm' | 'life' | 'void' | 'time'
 export type FocusKind = 'wizard' | 'core' | 'enemy'
 export type TutorialStepId = 'step1' | 'step2' | 'step3' | 'step4' | 'step5'
-export type TurnCode = 'L' | 'R' | 'SL' | 'SR'
+export type TurnCode = 'F' | 'L' | 'R' | 'SL' | 'SR'
 export type GlyphId =
     | 'ENT_CORE'
     | 'ENT_RELEASE'
     | 'ENT_FOCUS'
-    | 'ENT_HOME'
     | 'PHY_FORCE'
-    | 'PHY_CHARGE'
     | 'PHY_HEAT'
+    | 'PHY_CHARGE'
     | 'PHY_SOLID'
+    | 'PHY_VITAL'
+    | 'PHY_TIME'
+    | 'CTL_LEFT'
+    | 'CTL_RIGHT'
     | 'SEN_ANGLE'
-    | 'SEN_DIST'
     | 'SEN_TOUCH'
-    | 'SEN_LIFE'
-    | 'SEN_COUNT'
+    | 'SEN_SCAN'
     | 'OP_PUSH'
-    | 'OP_POP'
-    | 'OP_SUB'
     | 'OP_ADD'
+    | 'OP_SUB'
     | 'OP_MUL'
     | 'OP_DUP'
-    | 'OP_SWAP'
     | 'OP_MEM'
+    | 'OP_SWAP'
+    | 'OP_POP'
 export interface SpellData {
     name: string
     start: HexPoint | null
@@ -51,6 +52,7 @@ export interface CompiledFork {
     pt: HexPoint
     leftEdgeKey: string
     rightEdgeKey: string
+    kind: 'sym' | 'steer'
 }
 export interface CompiledWire {
     key: string
@@ -88,11 +90,14 @@ export interface FocusSnapshot {
     nearbyEnemyCount: number
     aimAngle: number
     moveAngle: number
+    angleToWizard: number
     vitality: number
     contacts: number
     heat: number
     charge: number
     density: number
+    vital: number
+    timeScale: number
 }
 export interface LastActionLog {
     glyph: GlyphId
@@ -100,10 +105,13 @@ export interface LastActionLog {
     heat: number
     charge: number
     density: number
+    vital: number
+    timeScale: number
     size: number
 }
 export interface WorldBridge {
     getFocus(focusId: number): FocusSnapshot
+    getWizardTimeRate(): number
     consumeContacts(focusId: number): number
     spawnCore(fromFocusId: number, size: number): number
     selectFocus(fromFocusId: number, selector: number): number
@@ -111,7 +119,9 @@ export interface WorldBridge {
     applyHeat(focusId: number, delta: number): void
     applyCharge(focusId: number, delta: number): void
     applyDensity(focusId: number, delta: number): void
-    releaseFocus(focusId: number, size: number): number
+    applyVital(focusId: number, delta: number): void
+    applyTime(focusId: number, delta: number): void
+    releaseFocus(focusId: number, power: number): number
 }
 export interface ArenaHudState {
     hp: number

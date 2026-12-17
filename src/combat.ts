@@ -11,35 +11,64 @@ import { ModelController, ModelLibrary, type ModelKey } from './models'
 type EnemyKind = 'wraith' | 'swarmer' | 'acolyte' | 'charger' | 'golem'
 const MAX_CORES = 90
 const MAX_ENEMY_BOLTS = 80
+const MAX_GRAVITY_WELLS = 16
 interface PillarObstacle {
     x: number
     z: number
     radius: number
 }
+interface CoreResidue {
+    x: number
+    z: number
+    heat: number
+    charge: number
+    density: number
+    vital: number
+    timeScale: number
+    parentFocusId: number
+    ttl: number
+}
+interface GravityWell3D {
+    x: number
+    z: number
+    radius: number
+    pullForce: number
+    life: number
+    maxLife: number
+    tickTimer: number
+    mesh: THREE.Mesh
+    mat: THREE.ShaderMaterial
+}
 interface ManaCore3D {
     id: number
+    parentFocusId: number
     group: THREE.Group
     plasmaSphere: THREE.Mesh
     plasmaMat: THREE.ShaderMaterial
     haloSprite: THREE.Sprite
     haloMat: THREE.SpriteMaterial
-    liquidMesh: THREE.Mesh
-    liquidMat: THREE.ShaderMaterial
+    fieldMesh: THREE.Mesh
+    fieldMat: THREE.ShaderMaterial
     rockMesh: THREE.Mesh
     x: number
     z: number
     vx: number
     vz: number
     radius: number
+    fieldRadius: number
     size: number
     heat: number
     charge: number
     density: number
+    vital: number
+    timeScale: number
+    isGolem: boolean
     life: number
     maxLife: number
     contacts: number
     trailTimer: number
     dischargeTimer: number
+    fieldTickTimer: number
     hitCooldowns: Map<number, number>
 }
 interface EnemyBolt3D {
@@ -78,6 +107,9 @@ interface Enemy3D {
     dashAngle: number
     heat: number
     charge: number
+    vital: number
+    timeScale: number
+    charmTimer: number
     wetTimer: number
     contacts: number
     statusTick: number
@@ -99,6 +131,8 @@ export class CombatArena implements WorldBridge {
     private staffCrystal: THREE.Mesh
     private shieldDome: THREE.Mesh
     private shieldDomeMat: THREE.ShaderMaterial
+    private stealthAura: THREE.Mesh
+    private stealthAuraMat: THREE.ShaderMaterial
     private reticle: THREE.Mesh
     private shieldNodes: THREE.Group[]
     private shieldSprites: THREE.Sprite[]
@@ -118,6 +152,9 @@ export class CombatArena implements WorldBridge {
     private wizardHeat: number
     private wizardCharge: number
     private wizardDensity: number
+    private wizardVital: number
+    private wizardTimeScale: number
+    private wizardStealthTimer: number
     private wizardContacts: number
     private score: number
     private aimAngle: number
@@ -133,10 +170,12 @@ export class CombatArena implements WorldBridge {
     private reactionTimer: number
     private keys: Set<string>
     private cores: ManaCore3D[]
+    private coreResidues: Map<number, CoreResidue>
+    private gravityWells: GravityWell3D[]
     private enemyBolts: EnemyBolt3D[]
     private enemies: Enemy3D[]
     private coreSphereGeo: THREE.SphereGeometry
-    private liquidPlaneGeo: THREE.PlaneGeometry
+    private fieldPlaneGeo: THREE.PlaneGeometry
     private iceShellGeo: THREE.SphereGeometry
     private rockGeo: THREE.DodecahedronGeometry
     private hpBgGeo: THREE.PlaneGeometry
@@ -163,7 +202,7 @@ export class CombatArena implements WorldBridge {
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping
         this.renderer.toneMappingExposure = 1.0
         this.renderer.shadowMap.enabled = true
-        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+        this.renderer.shadowMap.type = THREE.PCFShadowMap
         this.scene = new THREE.Scene()
         this.scene.background = new THREE.Color(0x162034)
         this.scene.fog = new THREE.FogExp2(0x162034, 0.0095)
@@ -202,6 +241,9 @@ export class CombatArena implements WorldBridge {
         this.wizardHeat = 0
         this.wizardCharge = 0
         this.wizardDensity = 0
+        this.wizardVital = 0
+        this.wizardTimeScale = 0
+        this.wizardStealthTimer = 0
         this.wizardContacts = 0
         this.score = 0
         this.aimAngle = 0
@@ -218,6 +260,8 @@ export class CombatArena implements WorldBridge {
         this.arenaRadius = 27.6
         this.keys = new Set()
         this.cores = []
+        this.coreResidues = new Map()
+        this.gravityWells = []
         this.enemyBolts = []
         this.enemies = []
         this.shieldNodes = []
@@ -230,7 +274,7 @@ export class CombatArena implements WorldBridge {
             { x: -11, z: -11, radius: 1.55 }
         ]
         this.coreSphereGeo = new THREE.SphereGeometry(1, 18, 16)
-        this.liquidPlaneGeo = new THREE.PlaneGeometry(1, 1)
+        this.fieldPlaneGeo = new THREE.PlaneGeometry(1, 1)
         this.iceShellGeo = new THREE.SphereGeometry(0.95, 16, 14)
         this.rockGeo = new THREE.DodecahedronGeometry(0.85, 0)
         this.hpBgGeo = new THREE.PlaneGeometry(1.36, 0.16)
@@ -264,6 +308,13 @@ export class CombatArena implements WorldBridge {
         this.shieldDome.position.y = 1.05
         this.shieldDome.visible = false
         this.wizard.add(this.shieldDome)
+        this.stealthAuraMat = this.vfx.createVortexMaterial('void', 0.55, 2.8)
+        this.stealthAura = new THREE.Mesh(this.fieldPlaneGeo, this.stealthAuraMat)
+        this.stealthAura.rotation.x = -Math.PI / 2
+        this.stealthAura.position.y = 0.08
+        this.stealthAura.scale.setScalar(2.4)
+        this.stealthAura.visible = false
+        this.wizard.add(this.stealthAura)
         this.reticle = this.createReticle()
         this.scene.add(this.reticle)
         this.createShieldOrbs()
@@ -588,11 +639,24 @@ export class CombatArena implements WorldBridge {
         this.camera.aspect = rect.width / rect.height
         this.camera.updateProjectionMatrix()
     }
-    private disposeCore(core: ManaCore3D): void {
+    private disposeCore(core: ManaCore3D, recordResidue = false): void {
+        if (recordResidue) {
+            this.coreResidues.set(core.id, {
+                x: core.x,
+                z: core.z,
+                heat: core.heat,
+                charge: core.charge,
+                density: core.density,
+                vital: core.vital,
+                timeScale: core.timeScale,
+                parentFocusId: core.parentFocusId,
+                ttl: 1.8
+            })
+        }
         this.scene.remove(core.group)
         core.plasmaMat.dispose()
         core.haloMat.dispose()
-        core.liquidMat.dispose()
+        core.fieldMat.dispose()
     }
     resetBattle(): void {
         this.px = 0
@@ -604,12 +668,19 @@ export class CombatArena implements WorldBridge {
         this.wizardHeat = 0
         this.wizardCharge = 0
         this.wizardDensity = 0
+        this.wizardVital = 0
+        this.wizardTimeScale = 0
+        this.wizardStealthTimer = 0
         this.wizardContacts = 0
         this.score = 0
         this.spawnTimer = 0.65
         this.reactionText = ''
         this.reactionTimer = 0
-        for (const c of this.cores) this.disposeCore(c)
+        for (const c of this.cores) this.disposeCore(c, false)
+        for (const gw of this.gravityWells) {
+            this.scene.remove(gw.mesh)
+            gw.mat.dispose()
+        }
         for (const eb of this.enemyBolts) {
             this.scene.remove(eb.mesh)
             for (const m of eb.mats) m.dispose()
@@ -619,6 +690,8 @@ export class CombatArena implements WorldBridge {
             this.scene.remove(e.mesh)
         }
         this.cores = []
+        this.coreResidues.clear()
+        this.gravityWells = []
         this.enemyBolts = []
         this.enemies = []
         this.vfx.clearAll()
@@ -639,10 +712,17 @@ export class CombatArena implements WorldBridge {
         }
         return null
     }
+    private resolveParentFocus(parentFocusId: number): number {
+        if (parentFocusId > 0 && this.findCoreById(parentFocusId)) return parentFocusId
+        if (parentFocusId < 0 && this.findEnemyById(-parentFocusId)) return parentFocusId
+        return 0
+    }
     private getFocusCoords(focusId: number): { x: number; z: number } {
         if (focusId > 0) {
             const c = this.findCoreById(focusId)
             if (c) return { x: c.x, z: c.z }
+            const res = this.coreResidues.get(focusId)
+            if (res) return { x: res.x, z: res.z }
         } else if (focusId < 0) {
             const en = this.findEnemyById(-focusId)
             if (en) return { x: en.x, z: en.z }
@@ -668,6 +748,9 @@ export class CombatArena implements WorldBridge {
             count
         }
     }
+    getWizardTimeRate(): number {
+        return Math.max(0.45, Math.min(2.0, 1 + this.wizardTimeScale * 0.65))
+    }
     getFocus(focusId: number): FocusSnapshot {
         if (focusId > 0) {
             const c = this.findCoreById(focusId)
@@ -682,11 +765,36 @@ export class CombatArena implements WorldBridge {
                     nearbyEnemyCount: radar.count,
                     aimAngle: this.aimAngle,
                     moveAngle: this.moveAngle,
+                    angleToWizard: Math.atan2(this.pz - c.z, this.px - c.x),
                     vitality: Number(c.life.toFixed(2)),
                     contacts: c.contacts,
                     heat: c.heat,
                     charge: c.charge,
-                    density: c.density
+                    density: c.density,
+                    vital: c.vital,
+                    timeScale: c.timeScale
+                }
+            }
+            const res = this.coreResidues.get(focusId)
+            if (res) {
+                const radar = this.computeRadar(res.x, res.z)
+                return {
+                    id: focusId,
+                    kind: 'core',
+                    alive: false,
+                    nearestEnemyAngle: radar.nearestAngle,
+                    nearestEnemyDist: radar.nearestDist,
+                    nearbyEnemyCount: radar.count,
+                    aimAngle: this.aimAngle,
+                    moveAngle: this.moveAngle,
+                    angleToWizard: Math.atan2(this.pz - res.z, this.px - res.x),
+                    vitality: 0,
+                    contacts: 0,
+                    heat: res.heat,
+                    charge: res.charge,
+                    density: res.density,
+                    vital: res.vital,
+                    timeScale: res.timeScale
                 }
             }
             return {
@@ -698,11 +806,14 @@ export class CombatArena implements WorldBridge {
                 nearbyEnemyCount: 0,
                 aimAngle: this.aimAngle,
                 moveAngle: this.moveAngle,
+                angleToWizard: this.aimAngle + Math.PI,
                 vitality: 0,
                 contacts: 0,
                 heat: 0,
                 charge: 0,
-                density: 0
+                density: 0,
+                vital: 0,
+                timeScale: 0
             }
         }
         if (focusId < 0) {
@@ -718,11 +829,14 @@ export class CombatArena implements WorldBridge {
                     nearbyEnemyCount: radar.count,
                     aimAngle: this.aimAngle,
                     moveAngle: this.moveAngle,
+                    angleToWizard: Math.atan2(this.pz - en.z, this.px - en.x),
                     vitality: Number(en.hp.toFixed(1)),
                     contacts: en.contacts,
                     heat: en.heat,
                     charge: en.charge,
-                    density: 1
+                    density: 1,
+                    vital: en.vital,
+                    timeScale: en.timeScale
                 }
             }
             return {
@@ -734,11 +848,14 @@ export class CombatArena implements WorldBridge {
                 nearbyEnemyCount: 0,
                 aimAngle: this.aimAngle,
                 moveAngle: this.moveAngle,
+                angleToWizard: this.aimAngle + Math.PI,
                 vitality: 0,
                 contacts: 0,
                 heat: 0,
                 charge: 0,
-                density: 0
+                density: 0,
+                vital: 0,
+                timeScale: 0
             }
         }
         const radar = this.computeRadar(this.px, this.pz)
@@ -751,11 +868,14 @@ export class CombatArena implements WorldBridge {
             nearbyEnemyCount: radar.count,
             aimAngle: this.aimAngle,
             moveAngle: this.moveAngle,
+            angleToWizard: this.aimAngle,
             vitality: Math.ceil(this.hp),
             contacts: this.wizardContacts,
             heat: this.wizardHeat,
             charge: this.wizardCharge,
-            density: this.wizardDensity
+            density: this.wizardDensity,
+            vital: this.wizardVital,
+            timeScale: this.wizardTimeScale
         }
     }
     consumeContacts(focusId: number): number {
@@ -777,30 +897,45 @@ export class CombatArena implements WorldBridge {
         this.wizardContacts = 0
         return v
     }
+    private hasElementalField(core: ManaCore3D): boolean {
+        if (core.isGolem) return false
+        const isLiquid = core.density >= 0.5 && core.density < 1.35 && core.heat > -20
+        if (isLiquid) return true
+        const speed = Math.hypot(core.vx, core.vz)
+        if (speed > 2.2) return false
+        return Math.abs(core.heat) >= 28 || Math.abs(core.charge) >= 28 || Math.abs(core.vital) >= 28 || core.timeScale <= -0.3
+    }
     private syncCoreVisual(core: ManaCore3D): void {
         const speed = Math.hypot(core.vx, core.vz)
-        const theme = resolveVisualTheme(core.heat, core.charge, core.density, speed)
+        const theme = resolveVisualTheme(core.heat, core.charge, core.density, speed, core.vital, core.timeScale)
         const pal = FUSION_PALETTE[theme]
         core.plasmaMat.uniforms.uCore.value.setHex(pal.core)
         core.plasmaMat.uniforms.uGlow.value.setHex(pal.glow)
-        core.haloMat.color.copy(this.vfx.hdrColor(pal.glow, 1.4))
-        core.liquidMat.uniforms.uCore.value.setHex(pal.core)
-        core.liquidMat.uniforms.uGlow.value.setHex(pal.glow)
-        const r = Math.min(1.65, 0.42 + (core.size - 1) * 0.22 + core.density * 0.24)
+        core.haloMat.color.copy(this.vfx.hdrColor(pal.glow, core.isGolem ? 1.85 : 1.4))
+        core.fieldMat.uniforms.uCore.value.setHex(pal.core)
+        core.fieldMat.uniforms.uGlow.value.setHex(pal.glow)
+        const denseBoost = Math.max(0, core.density) * 0.24
+        const r = Math.min(1.65, 0.42 + (core.size - 1) * 0.22 + denseBoost + (core.isGolem ? 0.22 : 0))
         core.radius = r
-        core.plasmaSphere.scale.setScalar(r * 0.82)
-        core.haloSprite.scale.setScalar(r * 3.1)
-        const isLiquid = core.density >= 0.5 && core.density < 1.35 && core.heat > -20
-        const isSolid = core.density >= 1.35 || (core.density >= 0.5 && core.heat <= -20)
-        core.liquidMesh.visible = isLiquid
-        core.liquidMesh.scale.setScalar(r * 4.4)
+        core.plasmaSphere.scale.setScalar(r * (core.density < -0.25 ? 0.65 : 0.85))
+        core.haloSprite.scale.setScalar(r * (core.isGolem ? 3.8 : 3.1))
+        const showField = this.hasElementalField(core)
+        const isSolid = core.isGolem || core.density >= 1.35 || (core.density >= 0.5 && core.heat <= -20)
+        core.fieldMesh.visible = showField
+        if (showField) {
+            const targetR = core.timeScale <= -0.3 ? Math.max(core.fieldRadius, 3.6) : Math.max(core.fieldRadius, r * 2.5)
+            core.fieldRadius = targetR
+            core.fieldMesh.scale.setScalar(core.fieldRadius * 2)
+        } else {
+            core.fieldRadius = r
+        }
         core.rockMesh.visible = isSolid
-        core.rockMesh.scale.setScalar(r * 1.15)
+        core.rockMesh.scale.setScalar(r * (core.isGolem ? 1.38 : 1.15))
     }
     spawnCore(fromFocusId: number, size: number): number {
         while (this.cores.length >= MAX_CORES) {
             const oldest = this.cores.shift()!
-            this.disposeCore(oldest)
+            this.disposeCore(oldest, false)
         }
         const origin = this.getFocusCoords(fromFocusId)
         const offsetDist = fromFocusId === 0 ? 1.05 : 0.45
@@ -822,12 +957,12 @@ export class CombatArena implements WorldBridge {
         })
         const haloSprite = new THREE.Sprite(haloMat)
         group.add(haloSprite)
-        const liquidMat = this.vfx.createVortexMaterial('water', 0.65, 2.2)
-        const liquidMesh = new THREE.Mesh(this.liquidPlaneGeo, liquidMat)
-        liquidMesh.rotation.x = -Math.PI / 2
-        liquidMesh.position.y = -0.99
-        liquidMesh.visible = false
-        group.add(liquidMesh)
+        const fieldMat = this.vfx.createVortexMaterial('water', 0.64, 2.0)
+        const fieldMesh = new THREE.Mesh(this.fieldPlaneGeo, fieldMat)
+        fieldMesh.rotation.x = -Math.PI / 2
+        fieldMesh.position.y = -0.99
+        fieldMesh.visible = false
+        group.add(fieldMesh)
         const rockMesh = new THREE.Mesh(this.rockGeo, this.rockMat)
         rockMesh.castShadow = true
         rockMesh.visible = false
@@ -836,28 +971,34 @@ export class CombatArena implements WorldBridge {
         const id = this.nextCoreId++
         const core: ManaCore3D = {
             id,
+            parentFocusId: fromFocusId,
             group,
             plasmaSphere,
             plasmaMat,
             haloSprite,
             haloMat,
-            liquidMesh,
-            liquidMat,
+            fieldMesh,
+            fieldMat,
             rockMesh,
             x: sx,
             z: sz,
             vx: 0,
             vz: 0,
             radius: 0.45,
+            fieldRadius: 0.45,
             size,
             heat: 0,
             charge: 0,
             density: 0,
-            life: 4.5 + size * 1.2,
-            maxLife: 4.5 + size * 1.2,
+            vital: 0,
+            timeScale: 0,
+            isGolem: false,
+            life: 5.0 + size * 1.2,
+            maxLife: 5.0 + size * 1.2,
             contacts: 0,
             trailTimer: 0,
             dischargeTimer: 0.12,
+            fieldTickTimer: 0.3,
             hitCooldowns: new Map()
         }
         this.syncCoreVisual(core)
@@ -868,9 +1009,16 @@ export class CombatArena implements WorldBridge {
         return id
     }
     selectFocus(fromFocusId: number, selector: number): number {
-        if (selector === 0) return 0
+        const sel = Math.round(selector)
+        if (sel === 0) return 0
+        if (sel > 0) {
+            const exact = this.findCoreById(sel)
+            if (exact) return exact.id
+            if (this.coreResidues.has(sel)) return sel
+            return this.cores.length > 0 ? this.cores[this.cores.length - 1].id : 0
+        }
         const origin = this.getFocusCoords(fromFocusId)
-        if (selector > 0) {
+        if (sel === -1) {
             let best: Enemy3D | null = null
             let bestD = Infinity
             for (const en of this.enemies) {
@@ -906,7 +1054,7 @@ export class CombatArena implements WorldBridge {
     private advectLightCores(cx: number, cz: number, radius: number, dirX: number, dirZ: number, radialPush: number, excludeId = -1): void {
         let movedAny = false
         for (const c of this.cores) {
-            if (c.id === excludeId || c.density >= 0.75) continue
+            if (c.id === excludeId || c.density >= 0.75 || c.isGolem) continue
             const dx = c.x - cx
             const dz = c.z - cz
             const d = Math.hypot(dx, dz)
@@ -927,12 +1075,28 @@ export class CombatArena implements WorldBridge {
         this.shake = Math.max(this.shake, 0.34)
         this.triggerReaction('温差爆发')
         this.advectLightCores(x, z, radius * 1.35, 0, 0, 12)
-        for (let i = this.enemies.length - 1; i >= 0; i--) {
-            const en = this.enemies[i]
+        for (const en of [...this.enemies]) {
+            if (en.hp <= 0) continue
             const d = Math.hypot(en.x - x, en.z - z)
             if (d <= radius + en.radius * 0.5) {
                 const pushAng = Math.atan2(en.z - z, en.x - x)
                 this.damageEnemy(en, dmg, 'shatter', pushAng, 7.5)
+            }
+        }
+    }
+    private triggerVitalAnnihilation(x: number, z: number, scale = 1): void {
+        const radius = 5.4 * scale
+        this.vfx.spawnNova(x, z, radius, 'arcane')
+        this.vfx.spawnNova(x, z, radius * 0.7, 'life')
+        sfx.play('nova', 1.2, 0.85)
+        this.shake = Math.max(this.shake, 0.45)
+        this.triggerReaction('生灭湮灭')
+        this.advectLightCores(x, z, radius * 1.4, 0, 0, 16)
+        for (const en of [...this.enemies]) {
+            if (en.hp <= 0) continue
+            const d = Math.hypot(en.x - x, en.z - z)
+            if (d <= radius + en.radius * 0.5) {
+                this.damageEnemy(en, 44 * scale, 'arcane', Math.atan2(en.z - z, en.x - x), 9.5)
             }
         }
     }
@@ -944,8 +1108,8 @@ export class CombatArena implements WorldBridge {
         this.shake = Math.max(this.shake, 0.3)
         this.triggerReaction('相变汽爆')
         this.advectLightCores(core.x, core.z, radius * 1.4, 0, 0, 14, core.id)
-        for (let i = this.enemies.length - 1; i >= 0; i--) {
-            const en = this.enemies[i]
+        for (const en of [...this.enemies]) {
+            if (en.hp <= 0) continue
             const d = Math.hypot(en.x - core.x, en.z - core.z)
             if (d <= radius + en.radius * 0.5) {
                 en.wetTimer = Math.max(en.wetTimer, 4.5)
@@ -967,78 +1131,221 @@ export class CombatArena implements WorldBridge {
         this.damageEnemy(en, bonusDmg, 'shatter', angle, 6.5)
     }
     private tryElectricDischarge(sx: number, sz: number, sourceCharge: number, sourceCond: number, excludeEnemyId = -1, excludeCoreId = -1): number {
-        if (Math.abs(sourceCharge) < 32) return sourceCharge
-        let bestEnemy: Enemy3D | null = null
-        let bestCore: ManaCore3D | null = null
-        let bestScore = -1
-        const baseRange = 4.6
-        for (const en of this.enemies) {
-            if (en.hp <= 0 || en.id === excludeEnemyId) continue
-            const diff = Math.abs(sourceCharge - en.charge)
-            if (diff < 32) continue
-            const targetCond = this.getConductivity(en.heat, 1.0, en.wetTimer > 0)
-            const effRange = baseRange * Math.max(sourceCond, targetCond)
-            const d = Math.hypot(en.x - sx, en.z - sz)
-            if (d <= effRange) {
-                const sc = diff - d * 2.5
-                if (sc > bestScore) {
-                    bestScore = sc
-                    bestEnemy = en
-                    bestCore = null
+        if (Math.abs(sourceCharge) < 30) return sourceCharge
+        let curX = sx
+        let curZ = sz
+        let curCharge = sourceCharge
+        let curCond = sourceCond
+        const visitedEnemies = new Set<number>()
+        const visitedCores = new Set<number>()
+        if (excludeEnemyId > 0) visitedEnemies.add(excludeEnemyId)
+        if (excludeCoreId > 0) visitedCores.add(excludeCoreId)
+        const baseRange = 5.4
+        let hops = 0
+        for (let step = 0; step < 4; step++) {
+            if (Math.abs(curCharge) < 26) break
+            let bestEnemy: Enemy3D | null = null
+            let bestCore: ManaCore3D | null = null
+            let bestScore = -1
+            for (const en of this.enemies) {
+                if (en.hp <= 0 || visitedEnemies.has(en.id)) continue
+                const diff = Math.abs(curCharge - en.charge)
+                if (diff < 26) continue
+                const targetCond = this.getConductivity(en.heat, 1.0, en.wetTimer > 0)
+                const effRange = baseRange * Math.max(curCond, targetCond)
+                const d = Math.hypot(en.x - curX, en.z - curZ)
+                if (d <= effRange) {
+                    const sc = diff - d * 2.2
+                    if (sc > bestScore) {
+                        bestScore = sc
+                        bestEnemy = en
+                        bestCore = null
+                    }
+                }
+            }
+            for (const other of this.cores) {
+                if (visitedCores.has(other.id)) continue
+                const diff = Math.abs(curCharge - other.charge)
+                if (diff < 34) continue
+                const targetCond = this.getConductivity(other.heat, other.density, false)
+                const effRange = baseRange * Math.max(curCond, targetCond)
+                const d = Math.hypot(other.x - curX, other.z - curZ)
+                if (d <= effRange) {
+                    const sc = diff - d * 2.8
+                    if (sc > bestScore) {
+                        bestScore = sc
+                        bestEnemy = null
+                        bestCore = other
+                    }
+                }
+            }
+            if (bestEnemy) {
+                hops++
+                visitedEnemies.add(bestEnemy.id)
+                const diff = Math.abs(curCharge - bestEnemy.charge)
+                const transfer = (curCharge - bestEnemy.charge) * 0.42
+                const targetCond = this.getConductivity(bestEnemy.heat, 1.0, bestEnemy.wetTimer > 0)
+                const condBoost = Math.max(curCond, targetCond)
+                const theme: FusionType = condBoost > 1.45 ? 'electro' : 'lightning'
+                this.vfx.spawnLightning(curX, 1.05, curZ, bestEnemy.x, 1.05, bestEnemy.z, theme, condBoost > 1.45 ? 0.16 : 0.12)
+                if (step === 0) sfx.play('chain', 0.72, 1.08)
+                bestEnemy.charge = Math.max(-120, Math.min(120, bestEnemy.charge + transfer))
+                bestEnemy.contacts += 1
+                this.damageEnemy(bestEnemy, diff * 0.3 * Math.min(2.1, condBoost) * Math.pow(0.84, step), theme, Math.atan2(bestEnemy.z - curZ, bestEnemy.x - curX), 2.4)
+                curX = bestEnemy.x
+                curZ = bestEnemy.z
+                curCharge *= 0.78
+                curCond = targetCond
+                if (condBoost > 1.45) this.triggerReaction(hops >= 2 ? '连锁导通' : '自由度导通')
+                continue
+            }
+            if (bestCore) {
+                hops++
+                visitedCores.add(bestCore.id)
+                const transfer = (curCharge - bestCore.charge) * 0.5
+                this.vfx.spawnLightning(curX, 1.05, curZ, bestCore.x, 1.05, bestCore.z, 'electro', 0.13)
+                if (step === 0) sfx.play('chain', 0.58, 1.2)
+                bestCore.charge = Math.max(-120, Math.min(120, bestCore.charge + transfer))
+                this.syncCoreVisual(bestCore)
+                curX = bestCore.x
+                curZ = bestCore.z
+                curCharge *= 0.8
+                curCond = this.getConductivity(bestCore.heat, bestCore.density, false)
+                this.triggerReaction('连锁导通')
+                continue
+            }
+            break
+        }
+        return sourceCharge * Math.pow(0.68, hops)
+    }
+    private fireCollapsedBeam(core: ManaCore3D, dir: number): void {
+        const idx = this.cores.indexOf(core)
+        if (idx !== -1) this.cores.splice(idx, 1)
+        const sx = core.x
+        const sz = core.z
+        const dx = Math.cos(dir)
+        const dz = Math.sin(dir)
+        const maxRange = 28.5
+        let hitDist = maxRange
+        const ghost = core.density < -0.25
+        if (!ghost) {
+            for (const ob of this.pillars) {
+                const fx = ob.x - sx
+                const fz = ob.z - sz
+                const proj = fx * dx + fz * dz
+                if (proj <= 0 || proj > hitDist) continue
+                const perpSq = fx * fx + fz * fz - proj * proj
+                const r = ob.radius + 0.25
+                if (perpSq < r * r) {
+                    const dHit = proj - Math.sqrt(Math.max(0, r * r - perpSq))
+                    if (dHit > 0.2 && dHit < hitDist) hitDist = dHit
                 }
             }
         }
-        for (const other of this.cores) {
-            if (other.id === excludeCoreId) continue
-            const diff = Math.abs(sourceCharge - other.charge)
-            if (diff < 38) continue
-            const targetCond = this.getConductivity(other.heat, other.density, false)
-            const effRange = baseRange * Math.max(sourceCond, targetCond)
-            const d = Math.hypot(other.x - sx, other.z - sz)
-            if (d <= effRange) {
-                const sc = diff - d * 3.0
-                if (sc > bestScore) {
-                    bestScore = sc
-                    bestEnemy = null
-                    bestCore = other
+        const ex = sx + dx * hitDist
+        const ez = sz + dz * hitDist
+        const clampedLen = Math.hypot(ex, ez) > 29.6 ? Math.max(1, hitDist - (Math.hypot(ex, ez) - 29.6)) : hitDist
+        const fxEnd = sx + dx * clampedLen
+        const fzEnd = sz + dz * clampedLen
+        const theme = resolveVisualTheme(core.heat, core.charge, core.density, 30, core.vital, core.timeScale)
+        const widthScale = Math.min(2.1, 0.95 + core.size * 0.28 + Math.abs(core.vital) * 0.004)
+        this.vfx.spawnBeam(sx, sz, fxEnd, fzEnd, theme, widthScale)
+        sfx.play('beam', 0.95, core.vital <= -30 ? 0.86 : 1.05)
+        this.shake = Math.max(this.shake, 0.24)
+        this.triggerReaction(core.vital <= -30 ? '秘法死光' : (core.vital >= 30 ? '生命光束' : '射线坍缩'))
+        const beamRadius = 0.85 * widthScale
+        const baseDmg = 24 + Math.abs(core.heat) * 0.28 + Math.abs(core.charge) * 0.24 + Math.max(0, -core.vital) * 0.42 + core.size * 6
+        const cond = this.getConductivity(core.heat, core.density, false)
+        for (const en of [...this.enemies]) {
+            if (en.hp <= 0) continue
+            const vx = en.x - sx
+            const vz = en.z - sz
+            const proj = vx * dx + vz * dz
+            if (proj < -0.5 || proj > clampedLen + en.radius) continue
+            const clampedProj = Math.max(0, Math.min(clampedLen, proj))
+            const px = sx + dx * clampedProj
+            const pz = sz + dz * clampedProj
+            if (Math.hypot(en.x - px, en.z - pz) <= en.radius + beamRadius) {
+                const thermalDiff = Math.abs(core.heat - en.heat)
+                if (Math.abs(core.heat) >= 35 && Math.abs(en.heat) >= 25 && core.heat * en.heat < 0 && thermalDiff >= 65) {
+                    this.triggerThermalShock(en.x, en.z, thermalDiff, 0.8)
+                }
+                en.heat = Math.max(-100, Math.min(100, en.heat + core.heat * 0.65))
+                en.charge = Math.max(-120, Math.min(120, en.charge + core.charge * 0.65))
+                en.timeScale = Math.max(-0.8, Math.min(0.8, en.timeScale + core.timeScale * 0.7))
+                en.contacts += 1
+                if (core.vital >= 30) {
+                    en.vital = Math.min(100, en.vital + core.vital * 0.4)
+                    if (en.vital >= 45) en.charmTimer = Math.max(en.charmTimer, 5.5)
+                    this.damageEnemy(en, baseDmg * 0.65, theme, dir, 4.0)
+                } else {
+                    this.damageEnemy(en, baseDmg, theme, dir, 5.2)
+                }
+                if (Math.abs(core.charge) >= 30) {
+                    this.tryElectricDischarge(en.x, en.z, core.charge, cond, en.id, core.id)
                 }
             }
         }
-        if (bestEnemy) {
-            const diff = Math.abs(sourceCharge - bestEnemy.charge)
-            const transfer = (sourceCharge - bestEnemy.charge) * 0.45
-            const condBoost = Math.max(sourceCond, this.getConductivity(bestEnemy.heat, 1.0, bestEnemy.wetTimer > 0))
-            const theme: FusionType = condBoost > 1.45 ? 'electro' : 'lightning'
-            this.vfx.spawnLightning(sx, 1.05, sz, bestEnemy.x, 1.05, bestEnemy.z, theme, condBoost > 1.45 ? 0.15 : 0.11)
-            sfx.play('chain', 0.72, 1.08)
-            if (condBoost > 1.45) this.triggerReaction('自由度导通')
-            bestEnemy.charge = Math.max(-120, Math.min(120, bestEnemy.charge + transfer))
-            bestEnemy.contacts += 1
-            this.damageEnemy(bestEnemy, diff * 0.28 * Math.min(2.0, condBoost), theme, Math.atan2(bestEnemy.z - sz, bestEnemy.x - sx), 2.4)
-            return sourceCharge - transfer
+        if (core.vital >= 30) {
+            for (const ally of this.cores) {
+                if (!ally.isGolem) continue
+                const vx = ally.x - sx
+                const vz = ally.z - sz
+                const proj = Math.max(0, Math.min(clampedLen, vx * dx + vz * dz))
+                if (Math.hypot(ally.x - (sx + dx * proj), ally.z - (sz + dz * proj)) <= ally.radius + beamRadius) {
+                    ally.life = Math.min(ally.maxLife + 4, ally.life + 4)
+                }
+            }
         }
-        if (bestCore) {
-            const transfer = (sourceCharge - bestCore.charge) * 0.5
-            this.vfx.spawnLightning(sx, 1.05, sz, bestCore.x, 1.05, bestCore.z, 'electro', 0.13)
-            sfx.play('chain', 0.58, 1.2)
-            this.triggerReaction('自由度导通')
-            bestCore.charge = Math.max(-120, Math.min(120, bestCore.charge + transfer))
-            this.syncCoreVisual(bestCore)
-            return sourceCharge - transfer
+        core.x = fxEnd
+        core.z = fzEnd
+        this.disposeCore(core, true)
+    }
+    private spawnGravityWell(x: number, z: number, scale = 1): void {
+        while (this.gravityWells.length >= MAX_GRAVITY_WELLS) {
+            const oldest = this.gravityWells.shift()!
+            this.scene.remove(oldest.mesh)
+            oldest.mat.dispose()
         }
-        return sourceCharge
+        const radius = Math.min(8.5, 5.8 + scale * 1.1)
+        const mat = this.vfx.createVortexMaterial('void', 0.88, -4.8)
+        const mesh = new THREE.Mesh(this.fieldPlaneGeo, mat)
+        mesh.rotation.x = -Math.PI / 2
+        mesh.position.set(x, 0.08, z)
+        mesh.scale.setScalar(radius * 2)
+        this.scene.add(mesh)
+        this.gravityWells.push({
+            x,
+            z,
+            radius,
+            pullForce: 19 + scale * 4,
+            life: 3.4,
+            maxLife: 3.4,
+            tickTimer: 0.25,
+            mesh,
+            mat
+        })
+        this.vfx.spawnRift(x, z, 'void', 3.2)
+        sfx.play('nova', 0.9, 0.66)
+        this.shake = Math.max(this.shake, 0.26)
+        this.triggerReaction('引力黑洞')
     }
     applyForce(focusId: number, angle: number, strength: number, hasExplicitAngle: boolean): void {
         const dir = hasExplicitAngle ? angle : (focusId === 0 ? this.moveAngle : this.aimAngle)
         if (focusId > 0) {
             const c = this.findCoreById(focusId)
             if (!c) return
-            const mass = Math.max(0.75, 1 + c.density * 0.42)
+            const mass = Math.max(0.7, 1 + Math.max(0, c.density) * 0.42)
             const dv = strength / mass
             c.vx += Math.cos(dir) * dv
             c.vz += Math.sin(dir) * dv
+            const speed = Math.hypot(c.vx, c.vz)
+            if (!c.isGolem && c.density <= 0.25 && speed >= 21.5) {
+                this.fireCollapsedBeam(c, Math.atan2(c.vz, c.vx))
+                return
+            }
             this.syncCoreVisual(c)
-            const theme = resolveVisualTheme(c.heat, c.charge, c.density, Math.hypot(c.vx, c.vz))
+            const theme = resolveVisualTheme(c.heat, c.charge, c.density, speed, c.vital, c.timeScale)
             sfx.play('bolt', 0.85, 1.0)
             this.vfx.emitElementalBurst(c.x, 1.05, c.z, theme, 6, 0.7)
             if (c.density < 0.55) {
@@ -1065,16 +1372,16 @@ export class CombatArena implements WorldBridge {
         this.dashCooldown = 0.55
         const sx = this.px
         const sz = this.pz
-        const theme = resolveVisualTheme(this.wizardHeat, this.wizardCharge, this.wizardDensity, 18)
+        const theme = resolveVisualTheme(this.wizardHeat, this.wizardCharge, this.wizardDensity, 18, this.wizardVital, this.wizardTimeScale)
         this.vfx.spawnRift(sx, sz, theme, 2.2)
-        const dist = Math.min(8.2, 3.6 + strength * 0.18)
+        const dist = Math.min(8.6, 3.8 + strength * 0.18)
         const next = this.resolvePosition(sx + Math.cos(dir) * dist, sz + Math.sin(dir) * dist, 0.65)
         this.vfx.spawnLightning(sx, 1.0, sz, next.x, 1.0, next.z, theme, 0.12)
         this.px = next.x
         this.pz = next.z
         this.advectLightCores(sx, sz, 5.2, Math.cos(dir) * 10, Math.sin(dir) * 10, 3)
-        for (let i = this.enemies.length - 1; i >= 0; i--) {
-            const en = this.enemies[i]
+        for (const en of [...this.enemies]) {
+            if (en.hp <= 0) continue
             if (Math.hypot(en.x - sx, en.z - sz) <= 3.0) {
                 this.damageEnemy(en, 14, theme, Math.atan2(en.z - sz, en.x - sx), 5.5)
             }
@@ -1110,8 +1417,8 @@ export class CombatArena implements WorldBridge {
         this.wizardHeat = Math.max(-100, Math.min(100, this.wizardHeat + delta))
         const theme: FusionType = delta >= 0 ? 'fire' : 'ice'
         this.vfx.emitElementalBurst(this.px, 1.1, this.pz, theme, 8, 0.85)
-        for (let i = this.enemies.length - 1; i >= 0; i--) {
-            const en = this.enemies[i]
+        for (const en of [...this.enemies]) {
+            if (en.hp <= 0) continue
             if (Math.hypot(en.x - this.px, en.z - this.pz) <= 3.6) {
                 en.heat = Math.max(-100, Math.min(100, en.heat + delta * 0.7))
                 this.damageEnemy(en, 8, theme, Math.atan2(en.z - this.pz, en.x - this.px), 2.5)
@@ -1132,21 +1439,32 @@ export class CombatArena implements WorldBridge {
         if (focusId < 0) {
             const en = this.findEnemyById(-focusId)
             if (!en) return
+            this.vfx.spawnLightning(en.x, 12.5, en.z, en.x, 1.0, en.z, 'lightning', 0.18)
+            sfx.play('chain', 0.9, 0.88)
             en.charge = Math.max(-120, Math.min(120, en.charge + delta))
-            const cond = this.getConductivity(en.heat, 1.0, en.wetTimer > 0)
-            en.charge = this.tryElectricDischarge(en.x, en.z, en.charge, cond, en.id, -1)
+            this.damageEnemy(en, Math.abs(delta) * 0.42, 'lightning', Math.atan2(en.z - this.pz, en.x - this.px), 3.2)
+            if (en.hp > 0) {
+                const cond = this.getConductivity(en.heat, 1.0, en.wetTimer > 0)
+                en.charge = this.tryElectricDischarge(en.x, en.z, en.charge, cond, en.id, -1)
+            }
             return
         }
         this.wizardCharge = Math.max(-120, Math.min(120, this.wizardCharge + delta))
-        this.wizardCharge = this.tryElectricDischarge(this.px, this.pz, this.wizardCharge, 1.2)
+        this.wizardCharge = this.tryElectricDischarge(this.px, this.pz, this.wizardCharge, 1.25)
     }
     applyDensity(focusId: number, delta: number): void {
         if (focusId > 0) {
             const c = this.findCoreById(focusId)
             if (!c) return
-            c.density = Math.max(0, Math.min(3, c.density + delta))
+            c.density = Math.max(-1.5, Math.min(3, c.density + delta))
+            if (c.density >= 1.25 && c.vital >= 30 && !c.isGolem) {
+                c.isGolem = true
+                c.life = Math.max(c.life, 12)
+                c.maxLife = Math.max(c.maxLife, 12)
+                this.triggerReaction('元素活化')
+            }
             this.syncCoreVisual(c)
-            const theme: FusionType = c.density >= 1.35 ? 'earth' : 'water'
+            const theme: FusionType = c.density < -0.25 ? 'void' : (c.density >= 1.35 ? 'earth' : 'water')
             this.vfx.emitElementalBurst(c.x, 0.9, c.z, theme, 6, 0.65)
             if (c.density >= 0.5 && c.density < 1.35 && c.heat >= 60) {
                 this.triggerPhaseBoil(c)
@@ -1161,14 +1479,24 @@ export class CombatArena implements WorldBridge {
                 en.vx *= 0.4
                 en.vz *= 0.4
                 this.vfx.emitElementalBurst(en.x, 0.95, en.z, 'water', 7, 0.7)
+            } else {
+                en.knockResist = Math.max(0, en.knockResist - 0.35)
+                this.vfx.emitElementalBurst(en.x, 0.95, en.z, 'void', 7, 0.7)
             }
             return
         }
-        this.wizardDensity = Math.max(0, Math.min(3, this.wizardDensity + delta))
+        this.wizardDensity = Math.max(-1.5, Math.min(3, this.wizardDensity + delta))
+        if (delta < 0 && this.wizardDensity <= -0.35) {
+            this.wizardStealthTimer = Math.max(this.wizardStealthTimer, 4.8)
+            this.triggerReaction('相位隐身')
+            this.vfx.spawnRift(this.px, this.pz, 'void', 2.0)
+            sfx.play('dash', 0.65, 1.3)
+            return
+        }
         if (delta > 0 && this.shieldCooldown <= 0 && this.shields < 3) {
             this.shields = Math.min(3, this.shields + 1)
             this.shieldCooldown = 0.7
-            this.shieldFusion = resolveVisualTheme(this.wizardHeat, this.wizardCharge, this.wizardDensity, 0)
+            this.shieldFusion = resolveVisualTheme(this.wizardHeat, this.wizardCharge, this.wizardDensity, 0, this.wizardVital, this.wizardTimeScale)
             const pal = FUSION_PALETTE[this.shieldFusion]
             this.shieldDomeMat.uniforms.uCore.value.setHex(pal.core)
             this.shieldDomeMat.uniforms.uGlow.value.setHex(pal.glow)
@@ -1179,33 +1507,190 @@ export class CombatArena implements WorldBridge {
             this.vfx.spawnRift(this.px, this.pz, this.shieldFusion, 2.4)
         }
     }
-    releaseFocus(focusId: number, size: number): number {
+    applyVital(focusId: number, delta: number): void {
+        if (focusId > 0) {
+            const c = this.findCoreById(focusId)
+            if (!c) return
+            const prev = c.vital
+            c.vital = Math.max(-100, Math.min(100, c.vital + delta))
+            if ((prev <= -30 && delta >= 35) || (prev >= 30 && delta <= -35)) {
+                const idx = this.cores.indexOf(c)
+                if (idx !== -1) this.cores.splice(idx, 1)
+                this.triggerVitalAnnihilation(c.x, c.z, 1 + (c.size - 1) * 0.25)
+                this.disposeCore(c, true)
+                return
+            }
+            if (c.vital >= 30 && c.density >= 1.2 && !c.isGolem) {
+                c.isGolem = true
+                c.life = Math.max(c.life, 12)
+                c.maxLife = Math.max(c.maxLife, 12)
+                this.triggerReaction('傀儡活化')
+                this.vfx.spawnRift(c.x, c.z, 'life', 2.4)
+                sfx.play('shield', 0.85, 1.12)
+            } else {
+                this.vfx.emitElementalBurst(c.x, 1.05, c.z, delta >= 0 ? 'life' : 'arcane', 6, 0.65)
+            }
+            this.syncCoreVisual(c)
+            return
+        }
+        if (focusId < 0) {
+            const en = this.findEnemyById(-focusId)
+            if (!en) return
+            en.vital = Math.max(-100, Math.min(100, en.vital + delta))
+            if (delta > 0) {
+                en.charmTimer = Math.max(en.charmTimer, 5.5)
+                this.triggerReaction('心智魅惑')
+                this.vfx.emitElementalBurst(en.x, 1.1, en.z, 'life', 8, 0.8)
+            } else {
+                en.heat = 0
+                en.charge = 0
+                en.timeScale = 0
+                this.damageEnemy(en, Math.abs(delta) * 0.55, 'arcane', Math.atan2(en.z - this.pz, en.x - this.px), 4.0)
+                this.vfx.emitElementalBurst(en.x, 1.1, en.z, 'arcane', 9, 0.85)
+            }
+            return
+        }
+        this.wizardVital = Math.max(-100, Math.min(100, this.wizardVital + delta))
+        if (delta > 0) {
+            this.hp = Math.min(100, this.hp + Math.min(28, delta * 0.42))
+            this.wizardHeat = 0
+            this.wizardCharge = 0
+            this.triggerReaction('生命愈合')
+            this.vfx.spawnRift(this.px, this.pz, 'life', 2.2)
+            sfx.play('shield', 0.72, 1.32)
+        } else {
+            this.wizardHeat = 0
+            this.wizardCharge = 0
+            this.wizardTimeScale = 0
+            this.vfx.spawnNova(this.px, this.pz, 3.8, 'arcane')
+            for (const en of [...this.enemies]) {
+                if (en.hp <= 0) continue
+                if (Math.hypot(en.x - this.px, en.z - this.pz) <= 4.0) {
+                    this.damageEnemy(en, 24, 'arcane', Math.atan2(en.z - this.pz, en.x - this.px), 7.5)
+                }
+            }
+        }
+    }
+    applyTime(focusId: number, delta: number): void {
+        if (focusId > 0) {
+            const c = this.findCoreById(focusId)
+            if (!c) return
+            c.timeScale = Math.max(-1.0, Math.min(1.4, c.timeScale + delta))
+            if (delta > 0) {
+                c.vx *= 1.35
+                c.vz *= 1.35
+            } else {
+                c.life += 3.5
+                c.maxLife = Math.max(c.maxLife, c.life)
+                this.triggerReaction('时间扭曲')
+            }
+            this.syncCoreVisual(c)
+            this.vfx.emitElementalBurst(c.x, 1.0, c.z, 'time', 7, 0.75)
+            return
+        }
+        if (focusId < 0) {
+            const en = this.findEnemyById(-focusId)
+            if (!en) return
+            en.timeScale = Math.max(-0.8, Math.min(1.0, en.timeScale + delta))
+            this.triggerReaction(delta < 0 ? '时间迟缓' : '时间加速')
+            this.vfx.emitElementalBurst(en.x, 1.0, en.z, 'time', 8, 0.8)
+            return
+        }
+        this.wizardTimeScale = Math.max(-0.6, Math.min(1.5, this.wizardTimeScale + delta))
+        this.triggerReaction(delta > 0 ? '极速时流' : '时间凝滞')
+        this.vfx.spawnRift(this.px, this.pz, 'time', 2.3)
+        sfx.play('dash', 0.78, delta > 0 ? 1.35 : 0.72)
+    }
+    releaseFocus(focusId: number, power: number): number {
+        if (power < 0) {
+            const scale = Math.min(2.2, Math.max(0.8, Math.abs(power)))
+            if (focusId > 0) {
+                const idx = this.cores.findIndex((c) => c.id === focusId)
+                if (idx !== -1) {
+                    const c = this.cores[idx]
+                    const nextFocus = this.resolveParentFocus(c.parentFocusId)
+                    this.spawnGravityWell(c.x, c.z, scale)
+                    this.disposeCore(c, true)
+                    this.cores.splice(idx, 1)
+                    return nextFocus
+                }
+                const res = this.coreResidues.get(focusId)
+                if (res) {
+                    this.spawnGravityWell(res.x, res.z, scale)
+                    this.coreResidues.delete(focusId)
+                    return this.resolveParentFocus(res.parentFocusId)
+                }
+            }
+            const pos = this.getFocusCoords(focusId)
+            const wx = focusId === 0 ? pos.x + Math.cos(this.aimAngle) * 4.2 : pos.x
+            const wz = focusId === 0 ? pos.z + Math.sin(this.aimAngle) * 4.2 : pos.z
+            this.spawnGravityWell(wx, wz, scale)
+            return 0
+        }
+        const size = Math.max(1, Math.min(3, power || 1))
         if (focusId > 0) {
             const idx = this.cores.findIndex((c) => c.id === focusId)
-            if (idx === -1) return 0
-            const c = this.cores[idx]
-            const speed = Math.hypot(c.vx, c.vz)
-            const theme = resolveVisualTheme(c.heat, c.charge, c.density, speed)
-            const energy = 18 + Math.abs(c.heat) * 0.25 + Math.abs(c.charge) * 0.22 + c.density * 9 + speed * 0.7
-            const radius = Math.min(7.5, (2.9 + size * 0.85) * (1 + c.density * 0.14))
-            this.vfx.spawnNova(c.x, c.z, radius, theme)
+            let rx = 0
+            let rz = 0
+            let heat = 0
+            let charge = 0
+            let density = 0
+            let vital = 0
+            let timeScale = 0
+            let speed = 0
+            let parentFocusId = 0
+            if (idx !== -1) {
+                const c = this.cores[idx]
+                rx = c.x
+                rz = c.z
+                heat = c.heat
+                charge = c.charge
+                density = c.density
+                vital = c.vital
+                timeScale = c.timeScale
+                speed = Math.hypot(c.vx, c.vz)
+                parentFocusId = c.parentFocusId
+                this.disposeCore(c, false)
+                this.cores.splice(idx, 1)
+            } else {
+                const res = this.coreResidues.get(focusId)
+                if (!res) return 0
+                rx = res.x
+                rz = res.z
+                heat = res.heat
+                charge = res.charge
+                density = res.density
+                vital = res.vital
+                timeScale = res.timeScale
+                parentFocusId = res.parentFocusId
+                this.coreResidues.delete(focusId)
+            }
+            const theme = resolveVisualTheme(heat, charge, density, speed, vital, timeScale)
+            const energy = 20 + Math.abs(heat) * 0.28 + Math.abs(charge) * 0.24 + Math.max(0, density) * 10 + Math.max(0, -vital) * 0.35 + speed * 0.75
+            const radius = Math.min(7.8, (3.1 + size * 0.9) * (1 + Math.max(0, density) * 0.14))
+            this.vfx.spawnNova(rx, rz, radius, theme)
             sfx.play('nova', Math.min(1.2, 0.85 + size * 0.12), Math.max(0.75, 1.05 - size * 0.08))
             this.shake = Math.max(this.shake, Math.min(0.48, 0.28 + size * 0.08))
-            this.advectLightCores(c.x, c.z, radius * 1.4, 0, 0, 12, c.id)
-            const coreCond = this.getConductivity(c.heat, c.density, false)
-            for (let i = this.enemies.length - 1; i >= 0; i--) {
-                const en = this.enemies[i]
-                const d = Math.hypot(en.x - c.x, en.z - c.z)
+            this.advectLightCores(rx, rz, radius * 1.4, 0, 0, 12)
+            const coreCond = this.getConductivity(heat, density, false)
+            if (vital >= 30 && Math.hypot(this.px - rx, this.pz - rz) <= radius + 1.2) {
+                this.hp = Math.min(100, this.hp + 20)
+                this.triggerReaction('生命复苏')
+            }
+            for (const en of [...this.enemies]) {
+                if (en.hp <= 0) continue
+                const d = Math.hypot(en.x - rx, en.z - rz)
                 if (d <= radius + en.radius * 0.5) {
-                    const pushAng = Math.atan2(en.z - c.z, en.x - c.x)
-                    const thermalDiff = Math.abs(c.heat - en.heat)
-                    if (Math.abs(c.heat) >= 35 && Math.abs(en.heat) >= 25 && c.heat * en.heat < 0 && thermalDiff >= 65) {
+                    const pushAng = Math.atan2(en.z - rz, en.x - rx)
+                    const thermalDiff = Math.abs(heat - en.heat)
+                    if (Math.abs(heat) >= 35 && Math.abs(en.heat) >= 25 && heat * en.heat < 0 && thermalDiff >= 65) {
                         this.triggerThermalShock(en.x, en.z, thermalDiff, 0.8)
                     }
-                    if (c.density >= 0.5 && c.density < 1.35) en.wetTimer = Math.max(en.wetTimer, 4.5)
-                    en.heat = Math.max(-100, Math.min(100, en.heat + c.heat * 0.55))
-                    en.charge = Math.max(-120, Math.min(120, en.charge + c.charge * 0.55))
-                    const impact = 6.2 + c.density * 3.0
+                    if (density >= 0.5 && density < 1.35) en.wetTimer = Math.max(en.wetTimer, 4.5)
+                    en.heat = Math.max(-100, Math.min(100, en.heat + heat * 0.55))
+                    en.charge = Math.max(-120, Math.min(120, en.charge + charge * 0.55))
+                    if (timeScale <= -0.3) en.timeScale = Math.max(-0.8, en.timeScale - 0.55)
+                    const impact = 6.2 + Math.max(0, density) * 3.0
                     if (en.heat <= -30 && impact >= 7.5) {
                         this.triggerCryoShatter(en, impact, pushAng)
                     } else {
@@ -1213,17 +1698,15 @@ export class CombatArena implements WorldBridge {
                     }
                 }
             }
-            if (Math.abs(c.charge) >= 32) {
-                this.tryElectricDischarge(c.x, c.z, c.charge * 1.2, coreCond, -1, c.id)
+            if (Math.abs(charge) >= 30) {
+                this.tryElectricDischarge(rx, rz, charge * 1.25, coreCond, -1, focusId)
             }
-            this.disposeCore(c)
-            this.cores.splice(idx, 1)
-            return 0
+            return this.resolveParentFocus(parentFocusId)
         }
         if (focusId < 0) {
             const en = this.findEnemyById(-focusId)
             if (!en) return 0
-            const theme = resolveVisualTheme(en.heat, en.charge, 0.4, 0)
+            const theme = resolveVisualTheme(en.heat, en.charge, 0.4, 0, en.vital, en.timeScale)
             const radius = 2.8 + size * 0.7
             this.vfx.spawnNova(en.x, en.z, radius, theme)
             sfx.play('nova', 0.9, 1.05)
@@ -1232,15 +1715,15 @@ export class CombatArena implements WorldBridge {
             en.charge *= 0.3
             return 0
         }
-        const theme = resolveVisualTheme(this.wizardHeat, this.wizardCharge, this.wizardDensity, 0)
+        const theme = resolveVisualTheme(this.wizardHeat, this.wizardCharge, this.wizardDensity, 0, this.wizardVital, this.wizardTimeScale)
         const radius = 3.2 + size * 0.8
         this.vfx.spawnNova(this.px, this.pz, radius, theme)
         sfx.play('nova', 0.95, 1.0)
         this.advectLightCores(this.px, this.pz, radius * 1.4, 0, 0, 12)
-        for (let i = this.enemies.length - 1; i >= 0; i--) {
-            const en = this.enemies[i]
+        for (const en of [...this.enemies]) {
+            if (en.hp <= 0) continue
             if (Math.hypot(en.x - this.px, en.z - this.pz) <= radius + en.radius * 0.5) {
-                this.damageEnemy(en, 16 + Math.abs(this.wizardHeat) * 0.2, theme, Math.atan2(en.z - this.pz, en.x - this.px), 7.5)
+                this.damageEnemy(en, 18 + Math.abs(this.wizardHeat) * 0.22, theme, Math.atan2(en.z - this.pz, en.x - this.px), 7.5)
             }
         }
         this.wizardHeat *= 0.3
@@ -1276,6 +1759,17 @@ export class CombatArena implements WorldBridge {
             if (Math.hypot(x - ob.x, z - ob.z) < ob.radius + r) return true
         }
         return false
+    }
+    private getPointTimeFactor(x: number, z: number): number {
+        let factor = 1.0
+        for (const c of this.cores) {
+            if (c.timeScale >= -0.25) continue
+            const r = Math.max(3.6, c.fieldRadius)
+            if (Math.hypot(x - c.x, z - c.z) <= r) {
+                factor = Math.min(factor, Math.max(0.22, 1 + c.timeScale * 0.78))
+            }
+        }
+        return factor
     }
     private spawnEnemyBolt(sx: number, sz: number, angle: number, dmg: number): void {
         while (this.enemyBolts.length >= MAX_ENEMY_BOLTS) {
@@ -1361,10 +1855,19 @@ export class CombatArena implements WorldBridge {
         this.shieldCooldown = Math.max(0, this.shieldCooldown - dt)
         this.dashCooldown = Math.max(0, this.dashCooldown - dt)
         this.reactionTimer = Math.max(0, this.reactionTimer - dt)
+        this.wizardStealthTimer = Math.max(0, this.wizardStealthTimer - dt)
         this.shieldOrbit += dt * 3.1
         this.shake = Math.max(0, this.shake - dt * 2.9)
         this.wizardHeat *= Math.exp(-0.35 * dt)
         this.wizardCharge *= Math.exp(-0.35 * dt)
+        this.wizardTimeScale *= Math.exp(-0.22 * dt)
+        if (this.wizardDensity < 0 && this.wizardStealthTimer <= 0) {
+            this.wizardDensity = 0
+        }
+        for (const [id, res] of this.coreResidues) {
+            res.ttl -= dt
+            if (res.ttl <= 0) this.coreResidues.delete(id)
+        }
         this.vfx.update(dt)
         this.raycaster.setFromCamera(this.mouseNdc, this.camera)
         if (this.raycaster.ray.intersectPlane(this.groundPlane, this.aimWorld)) {
@@ -1378,22 +1881,24 @@ export class CombatArena implements WorldBridge {
         if (this.keys.has('a') || this.keys.has('arrowleft')) dx -= 1
         if (this.keys.has('d') || this.keys.has('arrowright')) dx += 1
         const isMoving = dx !== 0 || dz !== 0
+        const wizSpeed = 7.6 * Math.max(0.55, Math.min(1.75, 1 + this.wizardTimeScale * 0.48))
         if (isMoving) {
             const len = Math.hypot(dx, dz)
             this.moveAngle = Math.atan2(dz, dx)
-            const moved = this.resolvePosition(this.px + (dx / len) * 7.6 * dt, this.pz + (dz / len) * 7.6 * dt, 0.65)
+            const moved = this.resolvePosition(this.px + (dx / len) * wizSpeed * dt, this.pz + (dz / len) * wizSpeed * dt, 0.65)
             this.px = moved.x
             this.pz = moved.z
         }
         if (this.wizardModel) {
             this.wizard.position.set(this.px, 0, this.pz)
-            this.wizardModel.setLocomotion(isMoving, 1.15)
+            this.wizardModel.setLocomotion(isMoving, 1.15 * Math.max(0.7, 1 + this.wizardTimeScale * 0.4))
             this.wizardModel.update(dt)
         } else {
             this.wizard.position.set(this.px, Math.sin(this.elapsed * 5) * 0.04, this.pz)
             this.staffCrystal.position.y = 2.18 + Math.sin(this.elapsed * 4) * 0.06
         }
         this.wizard.rotation.y = -this.aimAngle
+        this.stealthAura.visible = this.wizardStealthTimer > 0
         this.shieldDome.visible = this.shields > 0
         if (this.shields > 0) {
             this.shieldDome.rotation.y = this.elapsed * 0.7
@@ -1417,35 +1922,131 @@ export class CombatArena implements WorldBridge {
             this.spawnTimer = Math.max(0.65, 1.65 - this.score * 0.009)
             this.spawnWaveUnit()
         }
+        for (let i = this.gravityWells.length - 1; i >= 0; i--) {
+            const gw = this.gravityWells[i]
+            gw.life -= dt
+            if (gw.life <= 0) {
+                this.scene.remove(gw.mesh)
+                gw.mat.dispose()
+                this.gravityWells.splice(i, 1)
+                continue
+            }
+            gw.mat.uniforms.uOpacity.value = Math.min(0.88, (gw.life / gw.maxLife) * 1.4)
+            for (const c of this.cores) {
+                if (c.isGolem) continue
+                const dxw = gw.x - c.x
+                const dzw = gw.z - c.z
+                const d = Math.hypot(dxw, dzw)
+                if (d > 0.3 && d <= gw.radius * 1.25) {
+                    const pull = gw.pullForce * (1 - d / (gw.radius * 1.35)) * dt
+                    c.vx += (dxw / d) * pull
+                    c.vz += (dzw / d) * pull
+                }
+            }
+            gw.tickTimer -= dt
+            const dealTick = gw.tickTimer <= 0
+            if (dealTick) gw.tickTimer = 0.28
+            for (const en of [...this.enemies]) {
+                if (en.hp <= 0) continue
+                const dxw = gw.x - en.x
+                const dzw = gw.z - en.z
+                const d = Math.hypot(dxw, dzw)
+                if (d <= gw.radius) {
+                    const pull = gw.pullForce * (1.15 - d / (gw.radius * 1.2)) * (1 - en.knockResist * 0.45) * dt
+                    if (d > 0.35) {
+                        en.vx += (dxw / d) * pull
+                        en.vz += (dzw / d) * pull
+                    }
+                    if (dealTick) {
+                        this.damageEnemy(en, 6.5 + (1 - d / gw.radius) * 6, 'void', Math.atan2(dzw, dxw), 1.0)
+                    }
+                }
+            }
+        }
         for (let i = this.cores.length - 1; i >= 0; i--) {
             const c = this.cores[i]
+            if (!c) continue
+            const cTimeMult = Math.max(0.45, 1 + c.timeScale * 0.5)
             c.life -= dt
-            const drag = c.density >= 1.35 ? 1.8 : (c.density >= 0.5 ? 1.1 : 0.45)
-            const damp = Math.exp(-drag * dt)
-            c.vx *= damp
-            c.vz *= damp
-            c.x += c.vx * dt
-            c.z += c.vz * dt
+            if (c.isGolem) {
+                let target: Enemy3D | null = null
+                let bestD = Infinity
+                for (const en of this.enemies) {
+                    if (en.hp <= 0) continue
+                    const d = Math.hypot(en.x - c.x, en.z - c.z)
+                    if (d < bestD) {
+                        bestD = d
+                        target = en
+                    }
+                }
+                if (target) {
+                    const ang = Math.atan2(target.z - c.z, target.x - c.x)
+                    const gSpd = 6.2 * cTimeMult
+                    c.vx += (Math.cos(ang) * gSpd - c.vx) * Math.min(1, dt * 4.5)
+                    c.vz += (Math.sin(ang) * gSpd - c.vz) * Math.min(1, dt * 4.5)
+                } else {
+                    const ang = Math.atan2(this.pz - c.z, this.px - c.x)
+                    const d = Math.hypot(this.px - c.x, this.pz - c.z)
+                    if (d > 3.2) {
+                        c.vx += (Math.cos(ang) * 5.0 - c.vx) * Math.min(1, dt * 3.5)
+                        c.vz += (Math.sin(ang) * 5.0 - c.vz) * Math.min(1, dt * 3.5)
+                    } else {
+                        c.vx *= Math.exp(-3 * dt)
+                        c.vz *= Math.exp(-3 * dt)
+                    }
+                }
+            } else {
+                const drag = c.density >= 1.35 ? 1.5 : (c.density >= 0.5 ? 1.0 : 0.42)
+                const damp = Math.exp(-drag * dt)
+                c.vx *= damp
+                c.vz *= damp
+            }
+            c.x += c.vx * dt * cTimeMult
+            c.z += c.vz * dt * cTimeMult
             const speed = Math.hypot(c.vx, c.vz)
-            c.group.position.set(c.x, 1.08, c.z)
+            c.group.position.set(c.x, c.isGolem ? 1.0 + Math.abs(Math.sin(this.elapsed * 6 + c.id)) * 0.22 : 1.08, c.z)
             if (c.rockMesh.visible) {
                 c.rockMesh.rotation.y += dt * (1.2 + speed * 0.25)
                 c.rockMesh.rotation.x += dt * 0.8
+            }
+            if (this.hasElementalField(c)) {
+                if (!c.fieldMesh.visible) this.syncCoreVisual(c)
+                c.fieldRadius = Math.min(3.8, c.fieldRadius + dt * 1.4)
+                c.fieldMesh.scale.setScalar(c.fieldRadius * 2)
+                c.fieldTickTimer -= dt
+                if (c.fieldTickTimer <= 0) {
+                    c.fieldTickTimer = 0.36
+                    const theme = resolveVisualTheme(c.heat, c.charge, c.density, speed, c.vital, c.timeScale)
+                    if (c.vital >= 30 && Math.hypot(this.px - c.x, this.pz - c.z) <= c.fieldRadius) {
+                        this.hp = Math.min(100, this.hp + 3.5)
+                    }
+                    for (const en of [...this.enemies]) {
+                        if (en.hp <= 0) continue
+                        if (Math.hypot(en.x - c.x, en.z - c.z) <= c.fieldRadius + en.radius * 0.4) {
+                            if (c.density >= 0.5 && c.density < 1.35 && c.heat > -20) en.wetTimer = Math.max(en.wetTimer, 3.5)
+                            if (Math.abs(c.heat) >= 28) en.heat = Math.max(-100, Math.min(100, en.heat + c.heat * 0.22))
+                            if (Math.abs(c.charge) >= 28) en.charge = Math.max(-120, Math.min(120, en.charge + c.charge * 0.22))
+                            if (c.vital <= -28 || Math.abs(c.heat) >= 28 || Math.abs(c.charge) >= 28) {
+                                this.damageEnemy(en, 5.2 + Math.abs(c.heat) * 0.06 + Math.max(0, -c.vital) * 0.08, theme, Math.atan2(en.z - c.z, en.x - c.x), 0.6)
+                            }
+                        }
+                    }
+                }
             }
             for (const [eid, cd] of c.hitCooldowns) {
                 if (cd - dt <= 0) c.hitCooldowns.delete(eid)
                 else c.hitCooldowns.set(eid, cd - dt)
             }
             c.dischargeTimer -= dt
-            if (c.dischargeTimer <= 0 && Math.abs(c.charge) >= 32) {
+            if (c.dischargeTimer <= 0 && Math.abs(c.charge) >= 30) {
                 c.dischargeTimer = 0.26
                 const cond = this.getConductivity(c.heat, c.density, false)
                 c.charge = this.tryElectricDischarge(c.x, c.z, c.charge, cond, -1, c.id)
             }
             c.trailTimer -= dt
-            if (c.trailTimer <= 0 && (speed > 1.4 || Math.abs(c.heat) >= 30 || Math.abs(c.charge) >= 30)) {
+            if (c.trailTimer <= 0 && (speed > 1.4 || Math.abs(c.heat) >= 30 || Math.abs(c.charge) >= 30 || Math.abs(c.vital) >= 30)) {
                 c.trailTimer = 0.045
-                const theme = resolveVisualTheme(c.heat, c.charge, c.density, speed)
+                const theme = resolveVisualTheme(c.heat, c.charge, c.density, speed, c.vital, c.timeScale)
                 const pal = FUSION_PALETTE[theme]
                 this.vfx.emitSprite({
                     x: c.x + (Math.random() - 0.5) * 0.16,
@@ -1464,9 +2065,10 @@ export class CombatArena implements WorldBridge {
                 })
             }
             let removeCore = c.life <= 0
-            if (!removeCore && (Math.hypot(c.x, c.z) > 29.8 || this.hitsPillar(c.x, c.z, c.radius * 0.6))) {
+            const ghost = c.density < -0.25
+            if (!removeCore && (Math.hypot(c.x, c.z) > 29.8 || (!ghost && this.hitsPillar(c.x, c.z, c.radius * 0.6)))) {
                 c.contacts += 1
-                if (c.density >= 1.2) {
+                if (c.isGolem || c.density >= 1.2) {
                     c.vx *= -0.55
                     c.vz *= -0.55
                     const fixed = this.resolvePosition(c.x, c.z, c.radius * 0.7)
@@ -1474,15 +2076,24 @@ export class CombatArena implements WorldBridge {
                     c.z = fixed.z
                 } else {
                     removeCore = true
-                    const theme = resolveVisualTheme(c.heat, c.charge, c.density, speed)
+                    const theme = resolveVisualTheme(c.heat, c.charge, c.density, speed, c.vital, c.timeScale)
                     this.vfx.emitElementalBurst(c.x, 1.0, c.z, theme, 6, 0.65)
                 }
             }
             if (!removeCore) {
                 for (let j = i - 1; j >= 0; j--) {
                     const o = this.cores[j]
+                    if (!o) continue
                     const d = Math.hypot(c.x - o.x, c.z - o.z)
                     if (d < c.radius + o.radius) {
+                        if (Math.abs(c.vital) >= 30 && Math.abs(o.vital) >= 30 && c.vital * o.vital < 0) {
+                            this.triggerVitalAnnihilation((c.x + o.x) * 0.5, (c.z + o.z) * 0.5, 1.1)
+                            c.vital = 0
+                            o.vital = 0
+                            this.syncCoreVisual(c)
+                            this.syncCoreVisual(o)
+                            continue
+                        }
                         const diffT = Math.abs(c.heat - o.heat)
                         if (diffT >= 65 && c.heat * o.heat < 0) {
                             this.triggerThermalShock((c.x + o.x) * 0.5, (c.z + o.z) * 0.5, diffT, 0.9)
@@ -1499,18 +2110,17 @@ export class CombatArena implements WorldBridge {
                 }
             }
             if (!removeCore) {
-                const hitRadius = c.liquidMesh.visible ? c.radius * 2.1 : c.radius
-                for (let j = this.enemies.length - 1; j >= 0; j--) {
-                    const en = this.enemies[j]
+                const hitRadius = c.isGolem ? c.radius * 1.25 : c.radius
+                for (const en of [...this.enemies]) {
                     if (en.hp <= 0 || c.hitCooldowns.has(en.id)) continue
                     if (Math.hypot(c.x - en.x, c.z - en.z) < en.radius + hitRadius) {
-                        c.hitCooldowns.set(en.id, 0.35)
+                        c.hitCooldowns.set(en.id, c.isGolem ? 0.52 : 0.3)
                         c.contacts += 1
                         en.contacts += 1
                         const ang = speed > 0.4 ? Math.atan2(c.vz, c.vx) : Math.atan2(en.z - c.z, en.x - c.x)
-                        const theme = resolveVisualTheme(c.heat, c.charge, c.density, speed)
-                        const impactForce = speed * (0.35 + c.density * 0.42)
-                        const baseDmg = 10 + speed * (0.7 + c.density * 0.5) + Math.abs(c.heat) * 0.14 + Math.abs(c.charge) * 0.1 + c.size * 3.5
+                        const theme = resolveVisualTheme(c.heat, c.charge, c.density, speed, c.vital, c.timeScale)
+                        const impactForce = speed * (0.4 + Math.max(0, c.density) * 0.45) + (c.isGolem ? 6.5 : 0)
+                        const baseDmg = 11 + speed * (0.72 + Math.max(0, c.density) * 0.52) + Math.abs(c.heat) * 0.15 + Math.abs(c.charge) * 0.12 + Math.max(0, -c.vital) * 0.2 + c.size * 3.5 + (c.isGolem ? 12 : 0)
                         const thermalDiff = Math.abs(c.heat - en.heat)
                         if (Math.abs(c.heat) >= 35 && Math.abs(en.heat) >= 25 && c.heat * en.heat < 0 && thermalDiff >= 65) {
                             this.triggerThermalShock(en.x, en.z, thermalDiff, 0.85)
@@ -1521,37 +2131,42 @@ export class CombatArena implements WorldBridge {
                         const wasFrozen = en.heat <= -30
                         en.heat = Math.max(-100, Math.min(100, en.heat + c.heat * 0.65))
                         en.charge = Math.max(-120, Math.min(120, en.charge + c.charge * 0.5))
+                        if (c.timeScale <= -0.3) en.timeScale = Math.max(-0.8, en.timeScale - 0.45)
                         this.vfx.emitElementalBurst(en.x, 1.0, en.z, theme, 8, 0.8)
-                        if (wasFrozen && impactForce >= 7.5) {
+                        if (wasFrozen && impactForce >= 7.2) {
                             this.triggerCryoShatter(en, impactForce, ang)
                         } else {
-                            this.damageEnemy(en, baseDmg, theme, ang, Math.min(11, 2.2 + impactForce * 0.7))
+                            this.damageEnemy(en, baseDmg, theme, ang, Math.min(11, 2.4 + impactForce * 0.72))
                         }
-                        if (c.density >= 1.35) {
-                            c.vx *= 0.6
-                            c.vz *= 0.6
-                        } else if (c.density < 0.5 && speed > 4) {
-                            c.vx *= 0.45
-                            c.vz *= 0.45
+                        if (!c.isGolem) {
+                            if (c.density >= 1.35 || speed >= 11) {
+                                c.vx *= 0.84
+                                c.vz *= 0.84
+                            } else if (c.density < 0.5 && speed > 4) {
+                                c.vx *= 0.72
+                                c.vz *= 0.72
+                            }
                         }
                     }
                 }
             }
             if (removeCore) {
-                this.disposeCore(c)
-                this.cores.splice(i, 1)
+                this.disposeCore(c, true)
+                const curIdx = this.cores.indexOf(c)
+                if (curIdx !== -1) this.cores.splice(curIdx, 1)
             }
         }
         for (let i = this.enemyBolts.length - 1; i >= 0; i--) {
             const eb = this.enemyBolts[i]
-            eb.x += eb.vx * dt
-            eb.z += eb.vz * dt
-            eb.life -= dt
+            const tFac = this.getPointTimeFactor(eb.x, eb.z)
+            eb.x += eb.vx * dt * tFac
+            eb.z += eb.vz * dt * tFac
+            eb.life -= dt * tFac
             eb.mesh.position.set(eb.x, 1.15, eb.z)
             let remove = eb.life <= 0 || Math.hypot(eb.x, eb.z) > 30.2 || this.hitsPillar(eb.x, eb.z, 0.28)
             if (!remove) {
                 for (const c of this.cores) {
-                    if (c.density >= 1.25 && Math.hypot(eb.x - c.x, eb.z - c.z) < c.radius + 0.55) {
+                    if ((c.isGolem || c.density >= 1.25) && Math.hypot(eb.x - c.x, eb.z - c.z) < c.radius + 0.55) {
                         remove = true
                         c.contacts += 1
                         this.vfx.emitElementalBurst(eb.x, 1.1, eb.z, 'earth', 6, 0.65)
@@ -1559,7 +2174,7 @@ export class CombatArena implements WorldBridge {
                     }
                 }
             }
-            if (!remove && Math.hypot(eb.x - this.px, eb.z - this.pz) < 0.92) {
+            if (!remove && this.wizardStealthTimer <= 0 && Math.hypot(eb.x - this.px, eb.z - this.pz) < 0.92) {
                 remove = true
                 this.hurtPlayer(eb.dmg, eb.x, eb.z)
             }
@@ -1570,16 +2185,21 @@ export class CombatArena implements WorldBridge {
             }
         }
         for (let i = this.enemies.length - 1; i >= 0; i--) {
+            if (i >= this.enemies.length) continue
             const en = this.enemies[i]
+            if (!en || en.hp <= 0) continue
             en.heat *= Math.exp(-0.22 * dt)
             en.charge *= Math.exp(-0.25 * dt)
+            en.timeScale *= Math.exp(-0.24 * dt)
             en.wetTimer = Math.max(0, en.wetTimer - dt)
+            en.charmTimer = Math.max(0, en.charmTimer - dt)
             en.iceShell.visible = en.heat <= -30
             en.dischargeTimer -= dt
-            if (en.dischargeTimer <= 0 && Math.abs(en.charge) >= 34) {
+            if (en.dischargeTimer <= 0 && Math.abs(en.charge) >= 32) {
                 en.dischargeTimer = 0.45
                 const cond = this.getConductivity(en.heat, 1.0, en.wetTimer > 0)
                 en.charge = this.tryElectricDischarge(en.x, en.z, en.charge, cond, en.id, -1)
+                if (en.hp <= 0) continue
             }
             en.statusTick -= dt
             if (en.statusTick <= 0) {
@@ -1602,9 +2222,26 @@ export class CombatArena implements WorldBridge {
                     en.hp -= 2.4 + (en.heat - 35) * 0.05
                     this.syncEnemyHpBar(en)
                     if (en.hp <= 0) {
-                        this.killEnemyAt(i, 'fire')
+                        const curIdx = this.enemies.indexOf(en)
+                        if (curIdx !== -1) this.killEnemyAt(curIdx, 'fire')
                         continue
                     }
+                }
+                if (en.charmTimer > 0) {
+                    this.vfx.emitSprite({
+                        x: en.x,
+                        y: 1.5,
+                        z: en.z,
+                        vx: 0,
+                        vy: 1.2,
+                        vz: 0,
+                        color: 0x3ef088,
+                        hdr: 1.45,
+                        startScale: 0.34,
+                        endScale: 0.08,
+                        life: 0.28,
+                        opacity: 0.72
+                    })
                 }
                 if (en.wetTimer > 0) {
                     this.vfx.emitSprite({
@@ -1623,69 +2260,99 @@ export class CombatArena implements WorldBridge {
                     })
                 }
             }
-            const speedMult = en.heat <= -30 ? 0.22 : (en.heat <= -15 ? 0.62 : (en.wetTimer > 0 ? 0.82 : 1))
-            const distToPlayer = Math.hypot(this.px - en.x, this.pz - en.z)
-            const angToPlayer = Math.atan2(this.pz - en.z, this.px - en.x)
+            const fieldSlow = this.getPointTimeFactor(en.x, en.z)
+            const timeMult = Math.max(0.2, Math.min(1.6, (1 + en.timeScale * 0.75) * fieldSlow))
+            const tempMult = en.heat <= -30 ? 0.22 : (en.heat <= -15 ? 0.62 : (en.wetTimer > 0 ? 0.82 : 1))
+            const speedMult = tempMult * timeMult
             let moveX = 0
             let moveZ = 0
-            let faceAng = angToPlayer
-            if (en.kind === 'wraith') {
-                const weave = Math.sin(this.elapsed * 3.2 + en.phase) * 0.42
-                const moveAng = angToPlayer + weave
-                moveX = Math.cos(moveAng) * en.speed * speedMult
-                moveZ = Math.sin(moveAng) * en.speed * speedMult
-            } else if (en.kind === 'swarmer') {
-                moveX = Math.cos(angToPlayer) * en.speed * speedMult
-                moveZ = Math.sin(angToPlayer) * en.speed * speedMult
-            } else if (en.kind === 'acolyte') {
-                en.aiTimer -= dt * speedMult
-                if (distToPlayer > 12.2) {
-                    moveX = Math.cos(angToPlayer) * en.speed * speedMult
-                    moveZ = Math.sin(angToPlayer) * en.speed * speedMult
-                } else if (distToPlayer < 7.2) {
-                    moveX = -Math.cos(angToPlayer) * en.speed * 0.72 * speedMult
-                    moveZ = -Math.sin(angToPlayer) * en.speed * 0.72 * speedMult
-                } else {
-                    const strafe = angToPlayer + Math.PI * 0.5 * (en.phase > Math.PI ? 1 : -1)
-                    moveX = Math.cos(strafe) * en.speed * 0.55 * speedMult
-                    moveZ = Math.sin(strafe) * en.speed * 0.55 * speedMult
-                }
-                if (en.aiTimer <= 0 && distToPlayer < 19.5) {
-                    en.aiTimer = 2.6 + Math.random() * 0.8
-                    en.modelCtrl?.triggerOneshot('cast', 1.2)
-                    this.spawnEnemyBolt(en.x + Math.cos(angToPlayer) * 0.8, en.z + Math.sin(angToPlayer) * 0.8, angToPlayer, 13)
-                    this.vfx.emitElementalBurst(en.x, 1.3, en.z, 'arcane', 5, 0.55)
-                }
-            } else if (en.kind === 'charger') {
-                en.aiTimer -= dt * speedMult
-                if (en.aiState === 'chase') {
-                    moveX = Math.cos(angToPlayer) * en.speed * speedMult
-                    moveZ = Math.sin(angToPlayer) * en.speed * speedMult
-                    if (en.aiTimer <= 0 && distToPlayer < 12.5 && distToPlayer > 3.2) {
-                        en.aiState = 'windup'
-                        en.aiTimer = 0.68
-                        en.dashAngle = angToPlayer
-                        this.vfx.spawnTelegraph(en.x, en.z, en.dashAngle, 11.5, 1.35, 0.68, 0xff4538)
-                    }
-                } else if (en.aiState === 'windup') {
-                    faceAng = en.dashAngle
-                    if (en.aiTimer <= 0) {
-                        en.aiState = 'dash'
-                        en.aiTimer = 0.62
-                        this.vfx.emitElementalBurst(en.x, 0.8, en.z, 'fire', 8, 0.8)
-                    }
-                } else {
-                    faceAng = en.dashAngle
-                    moveX = Math.cos(en.dashAngle) * 14.5 * speedMult
-                    moveZ = Math.sin(en.dashAngle) * 14.5 * speedMult
-                    if (en.aiTimer <= 0) {
-                        en.aiState = 'chase'
-                        en.aiTimer = 2.5 + Math.random() * 0.7
+            let faceAng = Math.atan2(this.pz - en.z, this.px - en.x)
+            if (en.charmTimer > 0) {
+                let foe: Enemy3D | null = null
+                let bestD = Infinity
+                for (const other of this.enemies) {
+                    if (other.id === en.id || other.hp <= 0) continue
+                    const d = Math.hypot(other.x - en.x, other.z - en.z)
+                    if (d < bestD) {
+                        bestD = d
+                        foe = other
                     }
                 }
+                if (foe) {
+                    faceAng = Math.atan2(foe.z - en.z, foe.x - en.x)
+                    moveX = Math.cos(faceAng) * en.speed * 1.15 * speedMult
+                    moveZ = Math.sin(faceAng) * en.speed * 1.15 * speedMult
+                    if (bestD < en.radius + foe.radius + 0.35) {
+                        this.damageEnemy(foe, en.contactDmg * 1.2 * dt * 3, 'life', faceAng, 4.5)
+                    }
+                }
+            } else if (this.wizardStealthTimer > 0) {
+                const wander = this.elapsed * 0.7 + en.phase
+                faceAng = wander
+                moveX = Math.cos(wander) * en.speed * 0.45 * speedMult
+                moveZ = Math.sin(wander) * en.speed * 0.45 * speedMult
             } else {
-                moveX = Math.cos(angToPlayer) * en.speed * speedMult
-                moveZ = Math.sin(angToPlayer) * en.speed * speedMult
+                const distToPlayer = Math.hypot(this.px - en.x, this.pz - en.z)
+                const angToPlayer = Math.atan2(this.pz - en.z, this.px - en.x)
+                faceAng = angToPlayer
+                if (en.kind === 'wraith') {
+                    const weave = Math.sin(this.elapsed * 3.2 + en.phase) * 0.42
+                    const moveAng = angToPlayer + weave
+                    moveX = Math.cos(moveAng) * en.speed * speedMult
+                    moveZ = Math.sin(moveAng) * en.speed * speedMult
+                } else if (en.kind === 'swarmer') {
+                    moveX = Math.cos(angToPlayer) * en.speed * speedMult
+                    moveZ = Math.sin(angToPlayer) * en.speed * speedMult
+                } else if (en.kind === 'acolyte') {
+                    en.aiTimer -= dt * speedMult
+                    if (distToPlayer > 12.2) {
+                        moveX = Math.cos(angToPlayer) * en.speed * speedMult
+                        moveZ = Math.sin(angToPlayer) * en.speed * speedMult
+                    } else if (distToPlayer < 7.2) {
+                        moveX = -Math.cos(angToPlayer) * en.speed * 0.72 * speedMult
+                        moveZ = -Math.sin(angToPlayer) * en.speed * 0.72 * speedMult
+                    } else {
+                        const strafe = angToPlayer + Math.PI * 0.5 * (en.phase > Math.PI ? 1 : -1)
+                        moveX = Math.cos(strafe) * en.speed * 0.55 * speedMult
+                        moveZ = Math.sin(strafe) * en.speed * 0.55 * speedMult
+                    }
+                    if (en.aiTimer <= 0 && distToPlayer < 19.5) {
+                        en.aiTimer = 2.6 + Math.random() * 0.8
+                        en.modelCtrl?.triggerOneshot('cast', 1.2)
+                        this.spawnEnemyBolt(en.x + Math.cos(angToPlayer) * 0.8, en.z + Math.sin(angToPlayer) * 0.8, angToPlayer, 13)
+                        this.vfx.emitElementalBurst(en.x, 1.3, en.z, 'arcane', 5, 0.55)
+                    }
+                } else if (en.kind === 'charger') {
+                    en.aiTimer -= dt * speedMult
+                    if (en.aiState === 'chase') {
+                        moveX = Math.cos(angToPlayer) * en.speed * speedMult
+                        moveZ = Math.sin(angToPlayer) * en.speed * speedMult
+                        if (en.aiTimer <= 0 && distToPlayer < 12.5 && distToPlayer > 3.2) {
+                            en.aiState = 'windup'
+                            en.aiTimer = 0.68
+                            en.dashAngle = angToPlayer
+                            this.vfx.spawnTelegraph(en.x, en.z, en.dashAngle, 11.5, 1.35, 0.68, 0xff4538)
+                        }
+                    } else if (en.aiState === 'windup') {
+                        faceAng = en.dashAngle
+                        if (en.aiTimer <= 0) {
+                            en.aiState = 'dash'
+                            en.aiTimer = 0.62
+                            this.vfx.emitElementalBurst(en.x, 0.8, en.z, 'fire', 8, 0.8)
+                        }
+                    } else {
+                        faceAng = en.dashAngle
+                        moveX = Math.cos(en.dashAngle) * 14.5 * speedMult
+                        moveZ = Math.sin(en.dashAngle) * 14.5 * speedMult
+                        if (en.aiTimer <= 0) {
+                            en.aiState = 'chase'
+                            en.aiTimer = 2.5 + Math.random() * 0.7
+                        }
+                    }
+                } else {
+                    moveX = Math.cos(angToPlayer) * en.speed * speedMult
+                    moveZ = Math.sin(angToPlayer) * en.speed * speedMult
+                }
             }
             const knockSpeed = Math.hypot(en.vx, en.vz)
             en.vx *= Math.exp(-5.0 * dt)
@@ -1703,7 +2370,7 @@ export class CombatArena implements WorldBridge {
                 }
             }
             for (const c of this.cores) {
-                if (c.density < 1.35) continue
+                if (c.density < 1.35 || c.isGolem) continue
                 const d = Math.hypot(en.x - c.x, en.z - c.z)
                 if (d < c.radius + en.radius * 0.6) {
                     const push = Math.atan2(en.z - c.z, en.x - c.x)
@@ -1725,7 +2392,7 @@ export class CombatArena implements WorldBridge {
                         const moveSpd = Math.hypot(moveX, moveZ)
                         en.modelCtrl.setLocomotion(moveSpd > 0.25, en.aiState === 'dash' ? 1.85 : Math.max(0.75, moveSpd / 2.8))
                     }
-                    en.modelCtrl.update(dt)
+                    en.modelCtrl.update(dt * timeMult)
                 }
             } else {
                 const bob = en.kind === 'golem' ? Math.abs(Math.sin(this.elapsed * 3.4 + en.phase)) * 0.08 : 0.12 + Math.sin(this.elapsed * 4.8 + en.phase) * 0.09
@@ -1733,7 +2400,8 @@ export class CombatArena implements WorldBridge {
             }
             en.mesh.rotation.y = -faceAng
             en.hpBarGroup.quaternion.copy(this.camera.quaternion)
-            if (Math.hypot(en.x - this.px, en.z - this.pz) < en.radius + 0.58) {
+            if (en.charmTimer <= 0 && this.wizardStealthTimer <= 0 && Math.hypot(en.x - this.px, en.z - this.pz) < en.radius + 0.58) {
+                const angToPlayer = Math.atan2(this.pz - en.z, this.px - en.x)
                 if (this.shields > 0) {
                     this.shields -= 1
                     this.shieldCooldown = Math.max(this.shieldCooldown, 1.6)
@@ -1743,7 +2411,8 @@ export class CombatArena implements WorldBridge {
                     if (en.kind === 'golem') {
                         this.damageEnemy(en, 32, this.shieldFusion, angToPlayer + Math.PI, 8)
                     } else {
-                        this.killEnemyAt(i, this.shieldFusion)
+                        const curIdx = this.enemies.indexOf(en)
+                        if (curIdx !== -1) this.killEnemyAt(curIdx, this.shieldFusion)
                     }
                 } else {
                     this.hurtPlayer(en.contactDmg, en.x, en.z)
@@ -1756,7 +2425,8 @@ export class CombatArena implements WorldBridge {
                     } else {
                         en.modelCtrl?.dispose()
                         this.scene.remove(en.mesh)
-                        this.enemies.splice(i, 1)
+                        const curIdx = this.enemies.indexOf(en)
+                        if (curIdx !== -1) this.enemies.splice(curIdx, 1)
                     }
                     if (this.enemies.length === 0) break
                 }
@@ -1941,6 +2611,9 @@ export class CombatArena implements WorldBridge {
             dashAngle: 0,
             heat: 0,
             charge: 0,
+            vital: 0,
+            timeScale: 0,
+            charmTimer: 0,
             wetTimer: 0,
             contacts: 0,
             statusTick: 0.2,

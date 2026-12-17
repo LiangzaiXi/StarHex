@@ -1,5 +1,5 @@
 import type { CompiledSpell, GlyphId, HexEdge, HexPoint, SparkVisual, SpellData } from './types'
-import { canonicalEdge, edgeKey, GLYPH_MAP, hexDir, hexKey, hexToCartesian, transformPreviewPoints } from './glyphs'
+import { canonicalEdge, edgeKey, GLYPH_MAP, HEX_DIRS, hexDir, hexKey, hexToCartesian, transformHexPt, transformPreviewPoints } from './glyphs'
 import { t, tGlyph } from './i18n'
 import { compileSpell } from './vm'
 export type EditorTool = 'draw' | 'pan' | 'erase' | 'start'
@@ -303,26 +303,23 @@ export class HexEditor {
     private handleStartTool(pt: HexPoint): void {
         const pk = hexKey(pt[0], pt[1])
         if (!this.compiled.vertexCoords.has(pk)) return
-        const nbrs = this.compiled.adj.get(pk) ?? []
-        const dirs: number[] = []
-        for (const nk of nbrs) {
-            const np = this.compiled.vertexCoords.get(nk)
-            if (!np) continue
-            const d = hexDir(pt, np)
-            if (d !== -1 && !dirs.includes(d)) dirs.push(d)
-        }
-        dirs.sort((a, b) => a - b)
         this.pushHistorySnapshot(this.cloneSpell(this.spell))
         if (this.spell.start && this.spell.start[0] === pt[0] && this.spell.start[1] === pt[1]) {
-            if (dirs.length > 1) {
-                const curIdx = dirs.indexOf(this.compiled.startDir)
-                this.spell.startDir = dirs[(curIdx + 1) % dirs.length]
-            } else {
-                this.spell.startDir = ((this.spell.startDir ?? 0) + 1) % 6
-            }
+            this.spell.startDir = (((this.spell.startDir ?? 0) + 1) % 6 + 6) % 6
         } else {
+            const nbrs = this.compiled.adj.get(pk) ?? []
+            let initDir = 0
+            for (const nk of nbrs) {
+                const np = this.compiled.vertexCoords.get(nk)
+                if (!np) continue
+                const d = hexDir(pt, np)
+                if (d !== -1) {
+                    initDir = d
+                    break
+                }
+            }
             this.spell.start = [pt[0], pt[1]]
-            this.spell.startDir = dirs.length > 0 ? dirs[0] : 0
+            this.spell.startDir = initDir
         }
         this.pulses.push({ q: pt[0], r: pt[1], age: 0, maxAge: 0.42 })
         this.commitWithoutHistory()
@@ -522,28 +519,31 @@ export class HexEditor {
                 const w = this.hexToWorld(q, r)
                 return this.worldToScreen(w.x, w.y)
             })
+            const refOff = transformHexPt([-1, 0], this.guideRot, false)
+            const refW = this.hexToWorld(this.guideOrigin[0] + refOff[0], this.guideOrigin[1] + refOff[1])
+            const refS = this.worldToScreen(refW.x, refW.y)
             ctx.save()
             ctx.lineCap = 'round'
-            for (let i = 1; i < screenPts.length; i++) {
-                const isLeadOrTail = i === 1 || i === screenPts.length - 1
-                ctx.setLineDash([7 * this.zoom, 5 * this.zoom])
-                ctx.strokeStyle = isLeadOrTail ? 'rgba(245, 207, 122, 0.44)' : 'rgba(245, 207, 122, 0.88)'
-                ctx.lineWidth = Math.max(1.8, (isLeadOrTail ? 2.2 : 3.4) * this.zoom)
-                ctx.beginPath()
-                ctx.moveTo(screenPts[i - 1].x, screenPts[i - 1].y)
-                ctx.lineTo(screenPts[i].x, screenPts[i].y)
-                ctx.stroke()
-            }
-            ctx.setLineDash([])
-            if (screenPts.length >= 2) {
-                const pPrev = screenPts[screenPts.length - 2]
-                const pEnd = screenPts[screenPts.length - 1]
-                const ang = Math.atan2(pEnd.y - pPrev.y, pEnd.x - pPrev.x)
-                this.drawArrowHead(ctx, pEnd.x, pEnd.y, ang, 9 * this.zoom, 'rgba(245, 207, 122, 0.95)')
-            }
-            const rs = screenPts[0]
+            ctx.setLineDash([4 * this.zoom, 4 * this.zoom])
+            ctx.strokeStyle = 'rgba(245, 207, 122, 0.36)'
+            ctx.lineWidth = Math.max(1.5, 2.0 * this.zoom)
             ctx.beginPath()
-            ctx.arc(rs.x, rs.y, 7.5 * this.zoom, 0, Math.PI * 2)
+            ctx.moveTo(screenPts[0].x + (refS.x - screenPts[0].x) * 0.55, screenPts[0].y + (refS.y - screenPts[0].y) * 0.55)
+            ctx.lineTo(screenPts[0].x, screenPts[0].y)
+            ctx.stroke()
+            ctx.setLineDash([7 * this.zoom, 5 * this.zoom])
+            ctx.strokeStyle = 'rgba(245, 207, 122, 0.9)'
+            ctx.lineWidth = Math.max(2.0, 3.4 * this.zoom)
+            ctx.beginPath()
+            ctx.moveTo(screenPts[0].x, screenPts[0].y)
+            ctx.lineTo(screenPts[1].x, screenPts[1].y)
+            ctx.lineTo(screenPts[2].x, screenPts[2].y)
+            ctx.stroke()
+            ctx.setLineDash([])
+            const ang = Math.atan2(screenPts[2].y - screenPts[1].y, screenPts[2].x - screenPts[1].x)
+            this.drawArrowHead(ctx, screenPts[2].x, screenPts[2].y, ang, 9 * this.zoom, 'rgba(245, 207, 122, 0.96)')
+            ctx.beginPath()
+            ctx.arc(screenPts[0].x, screenPts[0].y, 7.5 * this.zoom, 0, Math.PI * 2)
             ctx.fillStyle = 'rgba(245, 207, 122, 0.28)'
             ctx.fill()
             ctx.strokeStyle = 'rgba(245, 207, 122, 0.92)'
@@ -622,6 +622,7 @@ export class HexEditor {
             const w = this.hexToWorld(fork.pt[0], fork.pt[1])
             const s = this.worldToScreen(w.x, w.y)
             const r = (9.5 + flashAlpha * 3) * this.zoom
+            const strokeCol = fork.kind === 'steer' ? '#7ee8ff' : '#d8bdff'
             ctx.save()
             ctx.beginPath()
             ctx.moveTo(s.x, s.y - r)
@@ -630,7 +631,7 @@ export class HexEditor {
             ctx.lineTo(s.x - r, s.y)
             ctx.closePath()
             ctx.fillStyle = flashAlpha > 0 ? 'rgba(255, 255, 255, 0.92)' : 'rgba(18, 14, 34, 0.9)'
-            ctx.strokeStyle = flashAlpha > 0 ? '#ffffff' : '#d8bdff'
+            ctx.strokeStyle = flashAlpha > 0 ? '#ffffff' : strokeCol
             ctx.lineWidth = Math.max(1.5, 2 * this.zoom)
             ctx.fill()
             ctx.stroke()
@@ -654,14 +655,19 @@ export class HexEditor {
                 ctx.strokeStyle = 'rgba(245, 207, 122, 0.42)'
                 ctx.lineWidth = 1.4
                 ctx.stroke()
-                if (this.compiled.startNextPt) {
-                    const nw = this.hexToWorld(this.compiled.startNextPt[0], this.compiled.startNextPt[1])
-                    const ns = this.worldToScreen(nw.x, nw.y)
-                    const ang = Math.atan2(ns.y - s.y, ns.x - s.x)
-                    const ax = s.x + (ns.x - s.x) * 0.58
-                    const ay = s.y + (ns.y - s.y) * 0.58
-                    this.drawArrowHead(ctx, ax, ay, ang, 8.5 * this.zoom, '#f5cf7a')
-                }
+                const dVec = HEX_DIRS[((this.compiled.startDir % 6) + 6) % 6]
+                const nw = this.hexToWorld(pt[0] + dVec[0], pt[1] + dVec[1])
+                const ns = this.worldToScreen(nw.x, nw.y)
+                const ang = Math.atan2(ns.y - s.y, ns.x - s.x)
+                const ax = s.x + Math.cos(ang) * (24 * this.zoom)
+                const ay = s.y + Math.sin(ang) * (24 * this.zoom)
+                ctx.beginPath()
+                ctx.moveTo(s.x + Math.cos(ang) * (11 * this.zoom), s.y + Math.sin(ang) * (11 * this.zoom))
+                ctx.lineTo(ax, ay)
+                ctx.strokeStyle = '#f5cf7a'
+                ctx.lineWidth = Math.max(1.8, 2.2 * this.zoom)
+                ctx.stroke()
+                this.drawArrowHead(ctx, ax, ay, ang, 7.5 * this.zoom, '#f5cf7a')
             }
         }
         for (const pulse of this.pulses) {

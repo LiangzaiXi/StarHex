@@ -20,7 +20,10 @@ export const FUSION_PALETTE: Record<FusionType, FusionPalette> = {
     frostbite: { core: 0xe0f3ff, glow: 0x1c75db, smoke: 0x6ea0cf, debris: 0xa2deff, light: 0x2c86eb },
     lava: { core: 0xffe4a8, glow: 0xe03a14, smoke: 0x33201d, debris: 0x662d1a, light: 0xf0481d },
     shatter: { core: 0xfff0f7, glow: 0xe672a8, smoke: 0x798aa3, debris: 0xd4f2ff, light: 0xf084b6 },
-    storm: { core: 0xe6fff5, glow: 0x2ad996, smoke: 0x679c91, debris: 0xb0ffe0, light: 0x3ce6a4 }
+    storm: { core: 0xe6fff5, glow: 0x2ad996, smoke: 0x679c91, debris: 0xb0ffe0, light: 0x3ce6a4 },
+    life: { core: 0xe6fff0, glow: 0x2ce878, smoke: 0x264a34, debris: 0x9effc2, light: 0x3ef088 },
+    void: { core: 0xf2d9ff, glow: 0x6224cc, smoke: 0x180f29, debris: 0x9b66ff, light: 0x7b38f0 },
+    time: { core: 0xfff8d6, glow: 0xe6b832, smoke: 0x4a4028, debris: 0xffe485, light: 0xf2c94c }
 }
 interface SpriteParticle {
     sprite: THREE.Sprite
