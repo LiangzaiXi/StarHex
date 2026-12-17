@@ -10,7 +10,7 @@ import { sfx } from './audio'
 import { ModelController, ModelLibrary, type ModelKey } from './models'
 type EnemyKind = 'wraith' | 'swarmer' | 'acolyte' | 'charger' | 'golem'
 const MAX_CORES = 90
-const MAX_ENEMY_BOLTS = 80
+const MAX_ENEMY_BOLTS = 140
 const MAX_GRAVITY_WELLS = 16
 interface PillarObstacle {
   x: number
@@ -96,6 +96,7 @@ interface EnemyBolt3D {
 interface Enemy3D {
   id: number
   kind: EnemyKind
+  elite: boolean
   mesh: THREE.Group
   fallbackVisual: THREE.Group
   modelCtrl: ModelController | null
@@ -173,6 +174,8 @@ export class CombatArena implements WorldBridge {
   private moveAngle: number
   private shieldOrbit: number
   private spawnTimer: number
+  private battleTime: number
+  private lastThreatTier: number
   private elapsed: number
   private shake: number
   private running: boolean
@@ -261,7 +264,9 @@ export class CombatArena implements WorldBridge {
     this.aimAngle = 0
     this.moveAngle = 0
     this.shieldOrbit = 0
-    this.spawnTimer = 0.7
+    this.spawnTimer = 0.55
+    this.battleTime = 0
+    this.lastThreatTier = 1
     this.elapsed = 0
     this.shake = 0
     this.running = false
@@ -756,7 +761,9 @@ export class CombatArena implements WorldBridge {
     this.wizardStealthTimer = 0
     this.wizardContacts = 0
     this.score = 0
-    this.spawnTimer = 0.65
+    this.battleTime = 0
+    this.lastThreatTier = 1
+    this.spawnTimer = 0.55
     this.reactionText = ''
     this.reactionTimer = 0
     for (const c of this.cores) this.disposeCore(c, false)
@@ -1981,7 +1988,13 @@ export class CombatArena implements WorldBridge {
     }
     return factor
   }
-  private spawnEnemyBolt(sx: number, sz: number, angle: number, dmg: number): void {
+  private getDifficultyFactor(): number {
+    return this.battleTime / 24 + this.score / 20
+  }
+  private getMaxEnemies(): number {
+    return Math.min(64, Math.floor(28 + this.getDifficultyFactor() * 3.8))
+  }
+  private spawnEnemyBolt(sx: number, sz: number, angle: number, dmg: number, speed = 12.2): void {
     while (this.enemyBolts.length >= MAX_ENEMY_BOLTS) {
       const oldest = this.enemyBolts.shift()!
       this.scene.remove(oldest.mesh)
@@ -1990,7 +2003,6 @@ export class CombatArena implements WorldBridge {
     const built = this.vfx.createEnemyBoltVisual()
     built.group.position.set(sx, 1.15, sz)
     this.scene.add(built.group)
-    const speed = 11.2
     this.enemyBolts.push({
       mesh: built.group,
       mats: built.mats,
@@ -1998,7 +2010,7 @@ export class CombatArena implements WorldBridge {
       z: sz,
       vx: Math.cos(angle) * speed,
       vz: Math.sin(angle) * speed,
-      life: 3.0,
+      life: 3.2,
       dmg
     })
   }
@@ -2066,6 +2078,7 @@ export class CombatArena implements WorldBridge {
   update(dt: number): void {
     if (!this.running) return
     this.elapsed += dt
+    this.battleTime += dt
     this.shieldCooldown = Math.max(0, this.shieldCooldown - dt)
     this.dashCooldown = Math.max(0, this.dashCooldown - dt)
     this.reactionTimer = Math.max(0, this.reactionTimer - dt)
@@ -2131,10 +2144,26 @@ export class CombatArena implements WorldBridge {
     for (let i = 0; i < this.torchLights.length; i++) {
       this.torchLights[i].intensity = 2.8 + Math.sin(this.elapsed * 10 + i * 2.1) * 0.55
     }
+    const diff = this.getDifficultyFactor()
+    const threatTier = 1 + Math.floor(diff / 1.6)
+    if (threatTier > this.lastThreatTier) {
+      this.lastThreatTier = threatTier
+      this.triggerReaction(`魔潮增强 · 第 ${threatTier} 阶`)
+      sfx.play('nova', 0.65, 0.72)
+      const surgeCount = Math.min(4, 1 + Math.floor(threatTier / 2))
+      for (let s = 0; s < surgeCount; s++) {
+        if (this.enemies.length < this.getMaxEnemies()) this.spawnWaveUnit(true)
+      }
+    }
     this.spawnTimer -= dt
-    if (this.spawnTimer <= 0 && this.enemies.length < 26) {
-      this.spawnTimer = Math.max(0.65, 1.65 - this.score * 0.009)
-      this.spawnWaveUnit()
+    if (this.spawnTimer <= 0 && this.enemies.length < this.getMaxEnemies()) {
+      this.spawnTimer = Math.max(0.28, 1.35 / (1 + diff * 0.25))
+      const rawBatch = 1 + Math.floor(diff / 2.2)
+      const extraRoll = Math.random() < (diff % 2.2) / 2.2 ? 1 : 0
+      const batch = Math.min(5, rawBatch + extraRoll)
+      for (let b = 0; b < batch; b++) {
+        if (this.enemies.length < this.getMaxEnemies()) this.spawnWaveUnit(false)
+      }
     }
     for (let i = this.gravityWells.length - 1; i >= 0; i--) {
       const gw = this.gravityWells[i]
@@ -2457,6 +2486,22 @@ export class CombatArena implements WorldBridge {
             continue
           }
         }
+        if (en.elite) {
+          this.vfx.emitSprite({
+            x: en.x + (Math.random() - 0.5) * 0.5,
+            y: 1.25 + Math.random() * 0.4,
+            z: en.z + (Math.random() - 0.5) * 0.5,
+            vx: 0,
+            vy: 1.3,
+            vz: 0,
+            color: 0xff5a36,
+            hdr: 1.55,
+            startScale: 0.42,
+            endScale: 0.06,
+            life: 0.32,
+            opacity: 0.72
+          })
+        }
         if (en.charmTimer > 0) {
           this.vfx.emitSprite({
             x: en.x,
@@ -2526,62 +2571,97 @@ export class CombatArena implements WorldBridge {
         const angToPlayer = Math.atan2(this.pz - en.z, this.px - en.x)
         faceAng = angToPlayer
         if (en.kind === 'wraith') {
-          const weave = Math.sin(this.elapsed * 3.2 + en.phase) * 0.42
+          const weave = Math.sin(this.elapsed * 3.4 + en.phase) * 0.44
           const moveAng = angToPlayer + weave
           moveX = Math.cos(moveAng) * en.speed * speedMult
           moveZ = Math.sin(moveAng) * en.speed * speedMult
+          if (en.elite) {
+            en.aiTimer -= dt * speedMult
+            if (en.aiTimer <= 0 && distToPlayer < 16 && distToPlayer > 4.2) {
+              en.aiTimer = Math.max(1.5, 2.7 - diff * 0.1)
+              const bSpd = Math.min(18.5, 12.5 + diff * 0.7)
+              this.spawnEnemyBolt(en.x + Math.cos(angToPlayer) * 0.8, en.z + Math.sin(angToPlayer) * 0.8, angToPlayer, en.contactDmg * 0.8, bSpd)
+              this.vfx.emitElementalBurst(en.x, 1.2, en.z, 'arcane', 5, 0.55)
+            }
+          }
         } else if (en.kind === 'swarmer') {
           moveX = Math.cos(angToPlayer) * en.speed * speedMult
           moveZ = Math.sin(angToPlayer) * en.speed * speedMult
         } else if (en.kind === 'acolyte') {
           en.aiTimer -= dt * speedMult
-          if (distToPlayer > 12.2) {
+          if (distToPlayer > 12.6) {
             moveX = Math.cos(angToPlayer) * en.speed * speedMult
             moveZ = Math.sin(angToPlayer) * en.speed * speedMult
-          } else if (distToPlayer < 7.2) {
-            moveX = -Math.cos(angToPlayer) * en.speed * 0.72 * speedMult
-            moveZ = -Math.sin(angToPlayer) * en.speed * 0.72 * speedMult
+          } else if (distToPlayer < 7.0) {
+            moveX = -Math.cos(angToPlayer) * en.speed * 0.75 * speedMult
+            moveZ = -Math.sin(angToPlayer) * en.speed * 0.75 * speedMult
           } else {
             const strafe = angToPlayer + Math.PI * 0.5 * (en.phase > Math.PI ? 1 : -1)
-            moveX = Math.cos(strafe) * en.speed * 0.55 * speedMult
-            moveZ = Math.sin(strafe) * en.speed * 0.55 * speedMult
+            moveX = Math.cos(strafe) * en.speed * 0.62 * speedMult
+            moveZ = Math.sin(strafe) * en.speed * 0.62 * speedMult
           }
-          if (en.aiTimer <= 0 && distToPlayer < 19.5) {
-            en.aiTimer = 2.6 + Math.random() * 0.8
-            en.modelCtrl?.triggerOneshot('cast', 1.2)
-            this.spawnEnemyBolt(en.x + Math.cos(angToPlayer) * 0.8, en.z + Math.sin(angToPlayer) * 0.8, angToPlayer, 13)
-            this.vfx.emitElementalBurst(en.x, 1.3, en.z, 'arcane', 5, 0.55)
+          if (en.aiTimer <= 0 && distToPlayer < 21.5) {
+            en.aiTimer = Math.max(1.1, 2.35 - diff * 0.14) + Math.random() * 0.55
+            en.modelCtrl?.triggerOneshot('cast', 1.25)
+            const bSpd = Math.min(19.0, 12.2 + diff * 0.8)
+            const bDmg = en.contactDmg * 0.92
+            const fanCount = en.elite && diff >= 5.5 ? 5 : (en.elite || diff >= 2.6 ? 3 : 1)
+            const half = (fanCount - 1) * 0.5
+            for (let k = 0; k < fanCount; k++) {
+              const ang = angToPlayer + (k - half) * 0.2
+              this.spawnEnemyBolt(en.x + Math.cos(ang) * 0.85, en.z + Math.sin(ang) * 0.85, ang, bDmg, bSpd)
+            }
+            this.vfx.emitElementalBurst(en.x, 1.3, en.z, 'arcane', 6, 0.6)
           }
         } else if (en.kind === 'charger') {
           en.aiTimer -= dt * speedMult
           if (en.aiState === 'chase') {
             moveX = Math.cos(angToPlayer) * en.speed * speedMult
             moveZ = Math.sin(angToPlayer) * en.speed * speedMult
-            if (en.aiTimer <= 0 && distToPlayer < 12.5 && distToPlayer > 3.2) {
+            if (en.aiTimer <= 0 && distToPlayer < 14.5 && distToPlayer > 3.0) {
               en.aiState = 'windup'
-              en.aiTimer = 0.68
+              const windup = Math.max(0.36, 0.64 - diff * 0.03)
+              en.aiTimer = windup
               en.dashAngle = angToPlayer
-              this.vfx.spawnTelegraph(en.x, en.z, en.dashAngle, 11.5, 1.35, 0.68, 0xff4538)
+              this.vfx.spawnTelegraph(en.x, en.z, en.dashAngle, 13.0, 1.4, windup, 0xff4538)
             }
           } else if (en.aiState === 'windup') {
             faceAng = en.dashAngle
             if (en.aiTimer <= 0) {
               en.aiState = 'dash'
-              en.aiTimer = 0.62
-              this.vfx.emitElementalBurst(en.x, 0.8, en.z, 'fire', 8, 0.8)
+              en.aiTimer = 0.64
+              this.vfx.emitElementalBurst(en.x, 0.8, en.z, 'fire', 9, 0.85)
             }
           } else {
             faceAng = en.dashAngle
-            moveX = Math.cos(en.dashAngle) * 14.5 * speedMult
-            moveZ = Math.sin(en.dashAngle) * 14.5 * speedMult
+            const dashSpd = Math.min(22.5, 15.5 + diff * 0.9) * (en.elite ? 1.12 : 1)
+            moveX = Math.cos(en.dashAngle) * dashSpd * speedMult
+            moveZ = Math.sin(en.dashAngle) * dashSpd * speedMult
             if (en.aiTimer <= 0) {
               en.aiState = 'chase'
-              en.aiTimer = 2.5 + Math.random() * 0.7
+              en.aiTimer = Math.max(1.05, 2.25 - diff * 0.14) + Math.random() * 0.5
             }
           }
         } else {
+          en.aiTimer -= dt * speedMult
           moveX = Math.cos(angToPlayer) * en.speed * speedMult
           moveZ = Math.sin(angToPlayer) * en.speed * speedMult
+          if (en.aiTimer <= 0 && distToPlayer < 13.5) {
+            en.aiTimer = Math.max(1.9, 3.6 - diff * 0.18) + Math.random() * 0.6
+            const ringCount = en.elite || diff >= 4.5 ? 8 : 6
+            const bSpd = Math.min(15.5, 9.8 + diff * 0.65)
+            const bDmg = en.contactDmg * 0.62
+            for (let k = 0; k < ringCount; k++) {
+              const ang = angToPlayer + (k * Math.PI * 2) / ringCount
+              this.spawnEnemyBolt(en.x + Math.cos(ang) * 1.35, en.z + Math.sin(ang) * 1.35, ang, bDmg, bSpd)
+            }
+            this.vfx.spawnNova(en.x, en.z, 4.4, 'earth')
+            sfx.play('nova', 0.72, 0.78)
+            this.shake = Math.max(this.shake, 0.24)
+            if (distToPlayer <= 4.4 && this.wizardStealthTimer <= 0) {
+              this.hurtPlayer(en.contactDmg * 0.7, en.x, en.z)
+            }
+          }
         }
       }
       const knockSpeed = Math.hypot(en.vx, en.vz)
@@ -2783,41 +2863,66 @@ export class CombatArena implements WorldBridge {
     group.add(hpBarGroup)
     return { group, fallbackVisual, iceShell, hpBarGroup, hpBarFill: fill }
   }
-  private spawnWaveUnit(): void {
+  private spawnWaveUnit(forceStrong = false): void {
+    const diff = this.getDifficultyFactor()
+    const maxCap = this.getMaxEnemies()
+    const eliteChance = forceStrong ? Math.min(0.65, 0.25 + diff * 0.06) : Math.min(0.34, Math.max(0, (diff - 1.0) * 0.055))
+    const golemChance = diff >= 1.2 || this.score >= 8 ? Math.min(0.24, 0.1 + diff * 0.022) : 0
+    const chargerChance = diff >= 0.6 || this.score >= 4 ? Math.min(0.26, 0.16 + diff * 0.016) : 0
+    const acolyteChance = diff >= 0.25 || this.score >= 2 ? Math.min(0.26, 0.2 + diff * 0.01) : 0
+    const swarmerChance = 0.22
     const roll = Math.random()
-    if (this.score >= 10 && roll < 0.14) {
-      this.spawnSingleEnemy('golem', Math.random() * Math.PI * 2)
-    } else if (this.score >= 5 && roll < 0.34) {
-      this.spawnSingleEnemy('charger', Math.random() * Math.PI * 2)
-    } else if (this.score >= 2 && roll < 0.56) {
-      this.spawnSingleEnemy('acolyte', Math.random() * Math.PI * 2)
-    } else if (roll < 0.76) {
+    const isElite = Math.random() < eliteChance
+    if (roll < golemChance) {
+      this.spawnSingleEnemy('golem', Math.random() * Math.PI * 2, isElite)
+    } else if (roll < golemChance + chargerChance) {
+      this.spawnSingleEnemy('charger', Math.random() * Math.PI * 2, isElite)
+    } else if (roll < golemChance + chargerChance + acolyteChance) {
+      this.spawnSingleEnemy('acolyte', Math.random() * Math.PI * 2, isElite)
+    } else if (roll < golemChance + chargerChance + acolyteChance + swarmerChance) {
       const baseAng = Math.random() * Math.PI * 2
-      for (let i = 0; i < 3; i++) {
-        if (this.enemies.length < 26) this.spawnSingleEnemy('swarmer', baseAng + (i - 1) * 0.14)
+      const packSize = Math.min(7, 3 + Math.floor(diff * 0.55))
+      for (let i = 0; i < packSize; i++) {
+        if (this.enemies.length < maxCap) {
+          this.spawnSingleEnemy('swarmer', baseAng + (i - (packSize - 1) * 0.5) * 0.13, i === 0 && isElite)
+        }
       }
     } else {
-      this.spawnSingleEnemy('wraith', Math.random() * Math.PI * 2)
+      const baseAng = Math.random() * Math.PI * 2
+      const count = diff >= 2.2 ? 2 : 1
+      for (let i = 0; i < count; i++) {
+        if (this.enemies.length < maxCap) {
+          this.spawnSingleEnemy('wraith', baseAng + i * 0.22, i === 0 && isElite)
+        }
+      }
     }
   }
-  private spawnSingleEnemy(kind: EnemyKind, ang: number): void {
+  private spawnSingleEnemy(kind: EnemyKind, ang: number, elite = false): void {
+    const diff = this.getDifficultyFactor()
+    const hpMult = (1 + diff * 0.38 + diff * diff * 0.032) * (elite ? 2.05 : 1)
+    const speedMult = Math.min(1.88, 1 + diff * 0.085) * (elite ? 1.14 : 1)
+    const dmgMult = Math.min(2.6, 1 + diff * 0.14) * (elite ? 1.35 : 1)
+    const resistAdd = Math.min(0.24, diff * 0.024) + (elite ? 0.18 : 0)
     const x = Math.cos(ang) * 26.4
     const z = Math.sin(ang) * 26.4
     const built = this.createEnemyModel(kind)
+    if (elite) built.group.scale.setScalar(1.26)
     built.group.position.set(x, 0.12, z)
     this.scene.add(built.group)
-    this.vfx.spawnRift(x, z, kind === 'charger' ? 'fire' : (kind === 'golem' ? 'ice' : 'arcane'), kind === 'golem' ? 2.6 : 1.55)
+    this.vfx.spawnRift(x, z, elite ? 'lava' : (kind === 'charger' ? 'fire' : (kind === 'golem' ? 'ice' : 'arcane')), (kind === 'golem' ? 2.6 : 1.55) * (elite ? 1.3 : 1))
     const cfg: Record<EnemyKind, { hp: number; speed: number; radius: number; score: number; dmg: number; resist: number }> = {
-      wraith: { hp: 20, speed: 3.1 + Math.random() * 0.8, radius: 0.72, score: 1, dmg: 15, resist: 0 },
-      swarmer: { hp: 11, speed: 4.5 + Math.random() * 0.8, radius: 0.56, score: 1, dmg: 9, resist: 0 },
-      acolyte: { hp: 24, speed: 2.55, radius: 0.74, score: 2, dmg: 14, resist: 0.1 },
-      charger: { hp: 44, speed: 2.75, radius: 0.92, score: 2, dmg: 22, resist: 0.45 },
-      golem: { hp: 96, speed: 1.75, radius: 1.38, score: 4, dmg: 30, resist: 0.82 }
+      wraith: { hp: 24, speed: 3.3 + Math.random() * 0.8, radius: 0.72, score: 1, dmg: 15, resist: 0.04 },
+      swarmer: { hp: 14, speed: 4.7 + Math.random() * 0.8, radius: 0.56, score: 1, dmg: 10, resist: 0 },
+      acolyte: { hp: 30, speed: 2.75, radius: 0.74, score: 2, dmg: 15, resist: 0.12 },
+      charger: { hp: 56, speed: 3.0, radius: 0.92, score: 2, dmg: 23, resist: 0.48 },
+      golem: { hp: 124, speed: 1.9, radius: 1.38, score: 4, dmg: 32, resist: 0.82 }
     }
     const stat = cfg[kind]
+    const scaledHp = Math.round(stat.hp * hpMult)
     const en: Enemy3D = {
       id: this.nextEnemyId++,
       kind,
+      elite,
       mesh: built.group,
       fallbackVisual: built.fallbackVisual,
       modelCtrl: null,
@@ -2828,16 +2933,16 @@ export class CombatArena implements WorldBridge {
       z,
       vx: 0,
       vz: 0,
-      hp: stat.hp,
-      maxHp: stat.hp,
-      speed: stat.speed,
-      radius: stat.radius,
-      scoreValue: stat.score,
-      contactDmg: stat.dmg,
-      knockResist: stat.resist,
+      hp: scaledHp,
+      maxHp: scaledHp,
+      speed: stat.speed * speedMult,
+      radius: stat.radius * (elite ? 1.2 : 1),
+      scoreValue: stat.score * (elite ? 2 : 1),
+      contactDmg: Math.round(stat.dmg * dmgMult),
+      knockResist: Math.min(0.94, stat.resist + resistAdd),
       phase: Math.random() * Math.PI * 2,
       aiState: 'chase',
-      aiTimer: 1.4 + Math.random() * 1.1,
+      aiTimer: Math.max(0.8, 1.5 - diff * 0.08) + Math.random() * 0.8,
       dashAngle: 0,
       heat: 0,
       charge: 0,
