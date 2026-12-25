@@ -1167,7 +1167,7 @@ export class CombatArena implements WorldBridge {
     if (movedAny) this.triggerReaction('动量平流')
   }
   private triggerThermalShock(x: number, z: number, deltaT: number, powerMult = 1): void {
-    const radius = Math.min(6.4, 2.8 + deltaT * 0.025)
+    const radius = Math.min(64, 2.8 + deltaT * 0.025)
     const dmg = (16 + deltaT * 0.22) * powerMult
     this.vfx.spawnNova(x, z, radius, 'shatter')
     sfx.play('nova', 1.05, 1.08)
@@ -1436,7 +1436,7 @@ export class CombatArena implements WorldBridge {
       this.scene.remove(oldest.mesh)
       oldest.mat.dispose()
     }
-    const radius = Math.min(8.5, 5.8 + scale * 1.1)
+    const radius = Math.min(65, 5.8 + scale * 1.1)
     const mat = this.vfx.createVortexMaterial('void', 0.88, -4.8)
     const mesh = new THREE.Mesh(this.fieldPlaneGeo, mat)
     mesh.rotation.x = -Math.PI / 2
@@ -1808,7 +1808,7 @@ export class CombatArena implements WorldBridge {
       this.spawnGravityWell(pos.x, pos.z, scale)
       return 0
     }
-    const size = Math.max(1, Math.min(3, power || 1))
+    const size = Math.max(1, power || 1)
     if (focusId > 0) {
       const idx = this.cores.findIndex((c) => c.id === focusId)
       let rx = 0
@@ -1884,7 +1884,7 @@ export class CombatArena implements WorldBridge {
       }
       const theme = resolveVisualTheme(heat, charge, density, speed, vital, timeScale)
       const energy = 20 + Math.abs(heat) * 0.28 + Math.abs(charge) * 0.24 + Math.max(0, density) * 10 + Math.max(0, -vital) * 0.35 + speed * 0.75
-      const radius = Math.min(7.8, (3.1 + size * 0.9) * (1 + Math.max(0, density) * 0.14))
+      const radius = Math.min(68, (3.1 + size * 0.9) * (1 + Math.max(0, density) * 0.14))
       this.vfx.spawnNova(rx, rz, radius, theme)
       sfx.play('nova', Math.min(1.2, 0.85 + size * 0.12), Math.max(0.75, 1.05 - size * 0.08))
       this.shake = Math.max(this.shake, Math.min(0.48, 0.28 + size * 0.08))
@@ -1933,14 +1933,14 @@ export class CombatArena implements WorldBridge {
       return 0
     }
     const theme = resolveVisualTheme(this.wizardHeat, this.wizardCharge, this.wizardDensity, 0, this.wizardVital, this.wizardTimeScale)
-    const radius = 3.2 + size * 0.8
+    const radius = Math.min(60, 3.2 + size * 0.8)
     this.vfx.spawnNova(this.px, this.pz, radius, theme)
     sfx.play('nova', 0.95, 1.0)
     this.advectLightCores(this.px, this.pz, radius * 1.4, 0, 0, 12)
     for (const en of [...this.enemies]) {
       if (en.hp <= 0) continue
       if (Math.hypot(en.x - this.px, en.z - this.pz) <= radius + en.radius * 0.5) {
-        this.damageEnemy(en, 18 + Math.abs(this.wizardHeat) * 0.22, theme, Math.atan2(en.z - this.pz, en.x - this.px), 7.5)
+        this.damageEnemy(en, (18 + Math.abs(this.wizardHeat) * 0.22) * size, theme, Math.atan2(en.z - this.pz, en.x - this.px), 7.5)
       }
     }
     this.wizardHeat *= 0.3
