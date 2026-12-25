@@ -640,6 +640,8 @@ export class SpellThread {
     private activeStep: ActiveStep | null
     private turnBuf: TurnCode[]
     private edgeKeyBuf: string[]
+    private turboPerFrame: boolean
+    private releasedThisFrame: boolean
     constructor(slot: SlotKey, spell: CompiledSpell, edgesPerSec = 18, fastMult = 4.5) {
         this.slot = slot
         this.spell = spell
@@ -661,6 +663,9 @@ export class SpellThread {
         this.turnBuf = []
         this.edgeKeyBuf = []
         this.active = Boolean(spell.startKey && spell.startNextPt)
+        this.active = Boolean(spell.startKey && spell.startNextPt)
+        this.turboPerFrame = spell.hasLoop && spell.motifs.some((m) => m.glyph === 'ENT_RELEASE')
+        this.releasedThisFrame = false
     }
     getSparkStates(): SparkVisual[] {
         if (!this.active || !this.activeStep) return []
@@ -677,6 +682,16 @@ export class SpellThread {
         this.applyDecision(this.spell.startKey, dec, bridge, onPulse)
     }
     step(dt: number, bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
+        if (!this.active) return
+        if (this.turboPerFrame && !(bridge instanceof PreviewWorldBridge)) {
+            this.releasedThisFrame = false
+            let guard = 0
+            while (this.active && !this.releasedThisFrame && guard < 512) {
+                guard++
+                this.stepOnce(bridge, onPulse)
+            }
+            return
+        }
         if (!this.active) return
         if (!this.initialized) {
             this.init(bridge, onPulse)
@@ -807,6 +822,7 @@ export class SpellThread {
         if (g === 'ENT_CORE') {
             this.focusId = bridge.spawnCore(this.focusId, 1)
         } else if (g === 'ENT_RELEASE') {
+            this.releasedThisFrame = true
             const power = this.stack.length > 0 ? this.stack.pop()! : 1
             this.focusId = bridge.releaseFocus(this.focusId, power)
         } else if (g === 'ENT_FOCUS') {

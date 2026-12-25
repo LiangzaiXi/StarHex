@@ -183,6 +183,7 @@ export class CombatArena implements WorldBridge {
   private nextCoreId: number
   private reactionText: string
   private reactionTimer: number
+  private beamVfxCooldown: number
   private keys: Set<string>
   private cores: ManaCore3D[]
   private coreResidues: Map<number, CoreResidue>
@@ -274,6 +275,7 @@ export class CombatArena implements WorldBridge {
     this.nextCoreId = 1
     this.reactionText = ''
     this.reactionTimer = 0
+    this.beamVfxCooldown = 0
     this.arenaRadius = 27.6
     this.keys = new Set()
     this.cores = []
@@ -766,6 +768,7 @@ export class CombatArena implements WorldBridge {
     this.spawnTimer = 0.55
     this.reactionText = ''
     this.reactionTimer = 0
+    this.beamVfxCooldown = 0
     for (const c of this.cores) this.disposeCore(c, false)
     for (const gw of this.gravityWells) {
       this.scene.remove(gw.mesh)
@@ -1328,7 +1331,7 @@ export class CombatArena implements WorldBridge {
     }
     return sourceCharge * Math.pow(0.68, hops)
   }
-  private castBeamRay(sx: number, sz: number, dir: number, props: BeamProps, playAudio: boolean, reactionLabel: string): { ex: number; ez: number } {
+  private castBeamRay(sx: number, sz: number, dir: number, props: BeamProps, playAudio: boolean, reactionLabel: string, spawnVisual = true): { ex: number; ez: number } {
     const dx = Math.cos(dir)
     const dz = Math.sin(dir)
     const maxRange = 28.5
@@ -1355,14 +1358,15 @@ export class CombatArena implements WorldBridge {
     const fzEnd = sz + dz * clampedLen
     const theme = resolveVisualTheme(props.heat, props.charge, props.density, 30, props.vital, props.timeScale)
     const widthScale = Math.min(2.1, 0.92 + props.size * 0.25 + Math.abs(props.vital) * 0.004)
-    this.vfx.spawnBeam(sx, sz, fxEnd, fzEnd, theme, widthScale)
+    if (spawnVisual) this.vfx.spawnBeam(sx, sz, fxEnd, fzEnd, theme, widthScale)
     if (playAudio) {
       sfx.play('beam', 0.95, props.vital <= -30 ? 0.86 : 1.05)
       this.shake = Math.max(this.shake, 0.24)
       this.triggerReaction(reactionLabel)
     }
     const beamRadius = 0.85 * widthScale
-    const baseDmg = 24 + Math.abs(props.heat) * 0.28 + Math.abs(props.charge) * 0.24 + Math.max(0, -props.vital) * 0.42 + props.size * 6
+    const isMaxBeam = props.heat >= 100 && props.charge >= 120 && props.vital <= -100
+    const baseDmg = isMaxBeam ? Number.MAX_SAFE_INTEGER : 24 + Math.abs(props.heat) * 0.28 + Math.abs(props.charge) * 0.24 + Math.max(0, -props.vital) * 0.42 + props.size * 6
     const cond = this.getConductivity(props.heat, props.density, false)
     for (const en of [...this.enemies]) {
       if (en.hp <= 0) continue
@@ -1389,7 +1393,7 @@ export class CombatArena implements WorldBridge {
         } else {
           this.damageEnemy(en, baseDmg, theme, dir, 5.2)
         }
-        if (Math.abs(props.charge) >= 30) {
+        if (en.hp > 0 && Math.abs(props.charge) >= 30) {
           this.tryElectricDischarge(en.x, en.z, props.charge, cond, en.id, props.excludeCoreId)
         }
       }
@@ -1860,7 +1864,7 @@ export class CombatArena implements WorldBridge {
           rz = this.pz
           this.wizardModel?.triggerOneshot('cast', 1.45)
         }
-        const count = Math.max(2, Math.min(12, Math.round(power)))
+        const count = Math.max(2, Math.min(360, Math.round(power)))
         const baseAng = speed > 1.5 ? Math.atan2(vz, vx) : this.aimAngle
         const props: BeamProps = {
           heat,
@@ -1871,8 +1875,10 @@ export class CombatArena implements WorldBridge {
           size: coreSize,
           excludeCoreId: focusId
         }
+        const showVfx = count <= 60 || this.beamVfxCooldown <= 0
+        if (count > 60 && showVfx) this.beamVfxCooldown = 0.08
         for (let i = 0; i < count; i++) {
-          this.castBeamRay(rx, rz, baseAng + (i * Math.PI * 2) / count, props, i === 0, '星芒齐射')
+          this.castBeamRay(rx, rz, baseAng + (i * Math.PI * 2) / count, props, i === 0 && showVfx, '星芒齐射', showVfx)
         }
         return this.resolveParentFocus(parentFocusId)
       }
@@ -2086,6 +2092,7 @@ export class CombatArena implements WorldBridge {
     this.shieldCooldown = Math.max(0, this.shieldCooldown - dt)
     this.dashCooldown = Math.max(0, this.dashCooldown - dt)
     this.reactionTimer = Math.max(0, this.reactionTimer - dt)
+    this.beamVfxCooldown = Math.max(0, this.beamVfxCooldown - dt)
     this.wizardStealthTimer = Math.max(0, this.wizardStealthTimer - dt)
     this.shieldOrbit += dt * 3.1
     this.shake = Math.max(0, this.shake - dt * 2.9)
