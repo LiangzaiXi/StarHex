@@ -640,8 +640,7 @@ export class SpellThread {
     private activeStep: ActiveStep | null
     private turnBuf: TurnCode[]
     private edgeKeyBuf: string[]
-    private turboPerFrame: boolean
-    private releasedThisFrame: boolean
+    private overclock: number
     constructor(slot: SlotKey, spell: CompiledSpell, edgesPerSec = 18, fastMult = 4.5) {
         this.slot = slot
         this.spell = spell
@@ -663,9 +662,7 @@ export class SpellThread {
         this.turnBuf = []
         this.edgeKeyBuf = []
         this.active = Boolean(spell.startKey && spell.startNextPt)
-        this.active = Boolean(spell.startKey && spell.startNextPt)
-        this.turboPerFrame = spell.hasLoop && spell.motifs.some((m) => m.glyph === 'ENT_RELEASE')
-        this.releasedThisFrame = false
+        this.overclock = 1
     }
     getSparkStates(): SparkVisual[] {
         if (!this.active || !this.activeStep) return []
@@ -683,25 +680,17 @@ export class SpellThread {
     }
     step(dt: number, bridge: WorldBridge, onPulse?: (id: string, pt: HexPoint) => void): void {
         if (!this.active) return
-        if (this.turboPerFrame && !(bridge instanceof PreviewWorldBridge)) {
-            this.releasedThisFrame = false
-            let guard = 0
-            while (this.active && !this.releasedThisFrame && guard < 512) {
-                guard++
-                this.stepOnce(bridge, onPulse)
-            }
-            return
-        }
-        if (!this.active) return
         if (!this.initialized) {
             this.init(bridge, onPulse)
             if (!this.active) return
         }
-        let remTime = dt * bridge.getWizardTimeRate()
+        this.overclock = Math.max(1, this.overclock * Math.exp(-1.5 * dt))
+        let remTime = dt * bridge.getWizardTimeRate() * this.overclock
         let guard = 0
-        while (this.active && this.activeStep && remTime > 0 && guard < 64) {
+        while (this.active && this.activeStep && remTime > 0 && guard < 1024) {
             guard++
-            const speed = this.edgesPerSec * this.fastMult
+            const isCast = this.castEdgeKeys.has(this.activeStep.edgeKeyStr)
+            const speed = isCast ? this.edgesPerSec : this.edgesPerSec * this.fastMult
             const needProgress = 1 - this.activeStep.progress
             const needTime = needProgress / Math.max(0.01, speed)
             if (remTime >= needTime) {
@@ -822,7 +811,6 @@ export class SpellThread {
         if (g === 'ENT_CORE') {
             this.focusId = bridge.spawnCore(this.focusId, 1)
         } else if (g === 'ENT_RELEASE') {
-            this.releasedThisFrame = true
             const power = this.stack.length > 0 ? this.stack.pop()! : 1
             this.focusId = bridge.releaseFocus(this.focusId, power)
         } else if (g === 'ENT_FOCUS') {
@@ -847,6 +835,16 @@ export class SpellThread {
         } else if (g === 'PHY_TIME') {
             const val = this.stack.length > 0 ? this.stack.pop()! : 1
             bridge.applyTime(this.focusId, val * 0.65)
+            if (this.focusId === 0 && val >= 64) {
+                const pos = this.mem.get(1) ?? 0
+                const neg = this.mem.get(2) ?? 0
+                if (pos >= 64 && neg <= -64) {
+                    const energy = Math.min(val, pos, -neg)
+                    this.overclock = Math.min(140, this.overclock + Math.sqrt(energy) * 2.2)
+                    this.mem.set(1, pos * 0.5)
+                    this.mem.set(2, neg * 0.5)
+                }
+            }
         } else if (g === 'CTL_LEFT') {
             this.steer = -1
         } else if (g === 'CTL_RIGHT') {
