@@ -686,8 +686,7 @@ export class SpellThread {
         let guard = 0
         while (this.active && this.activeStep && remTime > 0 && guard < 64) {
             guard++
-            const isCast = this.castEdgeKeys.has(this.activeStep.edgeKeyStr)
-            const speed = isCast ? this.edgesPerSec : this.edgesPerSec * this.fastMult
+            const speed = this.edgesPerSec * this.fastMult
             const needProgress = 1 - this.activeStep.progress
             const needTime = needProgress / Math.max(0.01, speed)
             if (remTime >= needTime) {
