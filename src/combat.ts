@@ -1875,12 +1875,18 @@ export class CombatArena implements WorldBridge {
           size: coreSize,
           excludeCoreId: focusId
         }
-        const showVfx = count <= 60 || this.beamVfxCooldown <= 0
-        if (count > 60 && showVfx) this.beamVfxCooldown = 0.08
-        const vfxStep = count > 36 ? Math.ceil(count / 36) : 1
+        const useSalvo = count > 24
+        const showVfx = !useSalvo || this.beamVfxCooldown <= 0
+        if (useSalvo && showVfx) this.beamVfxCooldown = 0.08
+        const ends: Array<{ ex: number; ez: number }> = []
         for (let i = 0; i < count; i++) {
-          const drawRay = showVfx && i % vfxStep === 0
-          this.castBeamRay(rx, rz, baseAng + (i * Math.PI * 2) / count, props, i === 0 && showVfx, '星芒齐射', drawRay)
+          const end = this.castBeamRay(rx, rz, baseAng + (i * Math.PI * 2) / count, props, i === 0 && showVfx, '星芒齐射', !useSalvo)
+          if (useSalvo && showVfx) ends.push(end)
+        }
+        if (useSalvo && showVfx && ends.length > 0) {
+          const theme = resolveVisualTheme(heat, charge, density, 30, vital, timeScale)
+          const widthScale = Math.min(2.1, 0.92 + coreSize * 0.25 + Math.abs(vital) * 0.004)
+          this.vfx.spawnBeamSalvo(rx, rz, ends, theme, widthScale)
         }
         return this.resolveParentFocus(parentFocusId)
       }

@@ -86,6 +86,20 @@ vNormalView=normalize(normalMatrix*normal);
 vAxisView=normalize((modelViewMatrix*vec4(0.0,1.0,0.0,0.0)).xyz);
 gl_Position=projectionMatrix*mv;
 }`
+const BEAM_INST_VERT = `uniform float uRadiusScale;
+varying vec2 vUv;
+varying vec3 vNormalView;
+varying vec3 vViewPos;
+varying vec3 vAxisView;
+void main(){
+vUv=uv;
+vec3 localPos=vec3(position.x*uRadiusScale,position.y,position.z*uRadiusScale);
+vec4 mv=modelViewMatrix*instanceMatrix*vec4(localPos,1.0);
+vViewPos=-mv.xyz;
+vNormalView=normalize(normalMatrix*(mat3(instanceMatrix)*normal));
+vAxisView=normalize((modelViewMatrix*instanceMatrix*vec4(0.0,1.0,0.0,0.0)).xyz);
+gl_Position=projectionMatrix*mv;
+}`
 const UV_VERT = `varying vec2 vUv;
 void main(){
 vUv=uv;
@@ -814,6 +828,111 @@ export class VfxSystem {
                 auraMesh.scale.set(baseR * (1.95 + p * 0.65), len, baseR * (1.95 + p * 0.65))
             },
             onDispose: () => {
+                beamMat.dispose()
+                auraMat.dispose()
+                muzzleMat.dispose()
+            }
+        })
+    }
+    spawnBeamSalvo(sx: number, sz: number, ends: Array<{ ex: number; ez: number }>, fusion: FusionType, widthScale: number): void {
+        const count = ends.length
+        if (count === 0) return
+        const pal = FUSION_PALETTE[fusion]
+        const group = new THREE.Group()
+        const baseR = 0.22 * widthScale
+        const a = new THREE.Vector3(sx, 1.05, sz)
+        const b = new THREE.Vector3()
+        const dir = new THREE.Vector3()
+        const mid = new THREE.Vector3()
+        const quat = new THREE.Quaternion()
+        const scale = new THREE.Vector3()
+        const mat4 = new THREE.Matrix4()
+        let totalLen = 0
+        const beamMat = new THREE.ShaderMaterial({
+            vertexShader: BEAM_INST_VERT,
+            fragmentShader: BEAM_FRAG,
+            uniforms: {
+                uTime: this.sharedTime,
+                uOpacity: { value: 0.72 },
+                uLength: { value: 24.0 },
+                uSpeed: { value: 11.0 },
+                uRadiusScale: { value: 1.0 },
+                uCore: { value: new THREE.Color(pal.core) },
+                uGlow: { value: new THREE.Color(pal.glow) }
+            },
+            transparent: true,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending
+        })
+        const auraMat = new THREE.ShaderMaterial({
+            vertexShader: BEAM_INST_VERT,
+            fragmentShader: BEAM_FRAG,
+            uniforms: {
+                uTime: this.sharedTime,
+                uOpacity: { value: 0.22 },
+                uLength: { value: 24.0 },
+                uSpeed: { value: 7.0 },
+                uRadiusScale: { value: 1.95 },
+                uCore: { value: new THREE.Color(pal.glow) },
+                uGlow: { value: new THREE.Color(pal.glow) }
+            },
+            transparent: true,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending
+        })
+        const beamInst = new THREE.InstancedMesh(this.unitCylGeo, beamMat, count)
+        const auraInst = new THREE.InstancedMesh(this.unitCylGeo, auraMat, count)
+        beamInst.frustumCulled = false
+        auraInst.frustumCulled = false
+        for (let i = 0; i < count; i++) {
+            b.set(ends[i].ex, 1.05, ends[i].ez)
+            dir.subVectors(b, a)
+            const len = Math.max(0.5, dir.length())
+            totalLen += len
+            mid.addVectors(a, b).multiplyScalar(0.5)
+            quat.setFromUnitVectors(UP_AXIS, dir.multiplyScalar(1 / len))
+            scale.set(baseR, len, baseR)
+            mat4.compose(mid, quat, scale)
+            beamInst.setMatrixAt(i, mat4)
+            auraInst.setMatrixAt(i, mat4)
+        }
+        beamInst.instanceMatrix.needsUpdate = true
+        auraInst.instanceMatrix.needsUpdate = true
+        const avgLen = totalLen / count
+        beamMat.uniforms.uLength.value = avgLen
+        auraMat.uniforms.uLength.value = avgLen
+        group.add(beamInst, auraInst)
+        const muzzleMat = new THREE.SpriteMaterial({
+            map: this.glowTex,
+            color: this.hdrColor(pal.core, 1.65),
+            transparent: true,
+            opacity: 0.85,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+            toneMapped: false
+        })
+        const muzzle = new THREE.Sprite(muzzleMat)
+        muzzle.position.copy(a)
+        muzzle.scale.setScalar(3.2 * widthScale)
+        group.add(muzzle)
+        this.scene.add(group)
+        this.spawnFlash(sx, 1.5, sz, pal.light, 5.2, 22, 0.3)
+        this.pushEffect({
+            object: group,
+            age: 0,
+            maxAge: 0.28,
+            onUpdate: (p) => {
+                const pulse = 1 + Math.sin(p * 40) * 0.12
+                const fade = Math.max(0, 1 - p * p)
+                beamMat.uniforms.uOpacity.value = fade * 0.72
+                auraMat.uniforms.uOpacity.value = fade * 0.22
+                muzzleMat.opacity = fade * 0.85
+                beamMat.uniforms.uRadiusScale.value = (0.65 + fade * 0.45) * pulse
+                auraMat.uniforms.uRadiusScale.value = 1.95 + p * 0.65
+            },
+            onDispose: () => {
+                beamInst.dispose()
+                auraInst.dispose()
                 beamMat.dispose()
                 auraMat.dispose()
                 muzzleMat.dispose()
