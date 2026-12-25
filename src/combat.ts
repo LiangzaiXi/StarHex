@@ -1877,8 +1877,10 @@ export class CombatArena implements WorldBridge {
         }
         const showVfx = count <= 60 || this.beamVfxCooldown <= 0
         if (count > 60 && showVfx) this.beamVfxCooldown = 0.08
+        const vfxStep = count > 36 ? Math.ceil(count / 36) : 1
         for (let i = 0; i < count; i++) {
-          this.castBeamRay(rx, rz, baseAng + (i * Math.PI * 2) / count, props, i === 0 && showVfx, '星芒齐射', showVfx)
+          const drawRay = showVfx && i % vfxStep === 0
+          this.castBeamRay(rx, rz, baseAng + (i * Math.PI * 2) / count, props, i === 0 && showVfx, '星芒齐射', drawRay)
         }
         return this.resolveParentFocus(parentFocusId)
       }
